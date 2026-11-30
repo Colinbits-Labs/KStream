@@ -57,6 +57,19 @@ QSet<QString> ThreadListModel::threadIds() const
     return ids;
 }
 
+QHash<QString, QSet<QString>> ThreadListModel::messageIds() const
+{
+    QHash<QString, QSet<QString>> ids;
+    ids.reserve(m_threads.size());
+    for (const Mail::Thread &thread : m_threads) {
+        QSet<QString> &messages = ids[thread.id];
+        for (const Mail::Message &message : thread.messages) {
+            messages.insert(message.id);
+        }
+    }
+    return ids;
+}
+
 int ThreadListModel::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : static_cast<int>(m_threads.size());
@@ -146,6 +159,61 @@ void ThreadListModel::modifyLabels(const QStringList &threadIds, const QStringLi
             }
         }
         Q_EMIT dataChanged(idx, idx);
+    }
+}
+
+void ThreadListModel::applyLabelChanges(const QList<Mail::LabelChange> &changes)
+{
+    for (const Mail::LabelChange &change : changes) {
+        const QModelIndex idx = indexOf(change.threadId);
+        if (!idx.isValid()) {
+            continue;
+        }
+        auto &messages = m_threads[idx.row()].messages;
+        const auto message = std::ranges::find(messages, change.messageId, &Mail::Message::id);
+        if (message == messages.end()) {
+            continue;
+        }
+        for (const QString &label : change.remove) {
+            message->labelIds.remove(label);
+        }
+        for (const QString &label : change.add) {
+            message->labelIds.insert(label);
+        }
+        Q_EMIT dataChanged(idx, idx);
+    }
+}
+
+void ThreadListModel::removeMessages(const QSet<QString> &messageIds)
+{
+    QSet<QString> emptied;
+    for (int row = 0; row < m_threads.size(); ++row) {
+        Mail::Thread &thread = m_threads[row];
+        const auto removed = thread.messages.removeIf([&](const Mail::Message &message) {
+            return messageIds.contains(message.id);
+        });
+        if (removed == 0) {
+            continue;
+        }
+        if (thread.messages.isEmpty()) {
+            emptied.insert(thread.id);
+            continue;
+        }
+        Q_EMIT dataChanged(index(row), index(row));
+    }
+    removeThreads(emptied);
+}
+
+void ThreadListModel::removeThreads(const QSet<QString> &threadIds)
+{
+    // Backwards, so removing a row does not shift the rows still to visit.
+    for (auto row = static_cast<int>(m_threads.size()) - 1; row >= 0; --row) {
+        if (!threadIds.contains(m_threads.at(row).id)) {
+            continue;
+        }
+        beginRemoveRows({}, row, row);
+        m_threads.removeAt(row);
+        endRemoveRows();
     }
 }
 

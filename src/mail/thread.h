@@ -44,6 +44,14 @@ struct Label {
     QString name;
 };
 
+/// Labels added to and removed from one message, as history.list reports them.
+struct LabelChange {
+    QString threadId;
+    QString messageId;
+    QStringList add;
+    QStringList remove;
+};
+
 /// How many threads carry a label, as Gmail counts them across the mailbox.
 struct LabelCounts {
     int threadsTotal = 0;

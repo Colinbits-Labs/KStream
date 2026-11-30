@@ -102,6 +102,40 @@ private Q_SLOTS:
         QVERIFY(!Mail::MailboxQuery{{L::Inbox}}.matches(makeThread(u"b"_s, {L::Inbox, L::Trash})));
     }
 
+    void labelChangesTouchOnlyTheirMessage()
+    {
+        Ui::ThreadListModel model;
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        auto thread = makeThread(u"a"_s, {L::Inbox, L::Unread});
+        thread.messages.append(makeThread(u"a"_s, {L::Inbox, L::Unread}).messages);
+        thread.messages[1].id = u"a-m1"_s;
+        model.setThreads({thread});
+
+        model.applyLabelChanges({{.threadId = u"a"_s, .messageId = u"a-m1"_s, .add = {L::Starred}, .remove = {L::Unread}},
+                                 {.threadId = u"a"_s, .messageId = u"gone"_s, .add = {L::Trash}, .remove = {}}});
+        const Mail::Thread *changed = model.find(u"a"_s);
+        QCOMPARE(changed->messages.at(0).labelIds, (QSet<QString>{L::Inbox, L::Unread}));
+        QCOMPARE(changed->messages.at(1).labelIds, (QSet<QString>{L::Inbox, L::Starred}));
+    }
+
+    void removingTheLastMessageRemovesTheThread()
+    {
+        Ui::ThreadListModel model;
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        auto thread = makeThread(u"a"_s, {L::Inbox});
+        thread.messages.append(makeThread(u"a"_s, {L::Inbox}).messages);
+        thread.messages[1].id = u"a-m1"_s;
+        model.setThreads({thread, makeThread(u"b"_s, {L::Inbox}), makeThread(u"c"_s, {L::Inbox})});
+        QCOMPARE(model.messageIds().value(u"a"_s), (QSet<QString>{u"a-m0"_s, u"a-m1"_s}));
+
+        model.removeMessages({u"a-m1"_s, u"b-m0"_s});
+        QCOMPARE(model.threadIds(), (QSet<QString>{u"a"_s, u"c"_s}));
+        QCOMPARE(model.find(u"a"_s)->messages.size(), 1);
+
+        model.removeThreads({u"c"_s});
+        QCOMPARE(model.threadIds(), QSet<QString>{u"a"_s});
+    }
+
     void mergeReplacesLoadedThreadsAndAppendsNewOnes()
     {
         Ui::ThreadListModel model;

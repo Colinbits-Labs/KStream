@@ -5,6 +5,7 @@
 
 #include "gmail/parse.h"
 
+#include <optional>
 #include <ranges>
 #include <vector>
 
@@ -40,6 +41,36 @@ QCoro::Task<Gmail::Result<QList<T>>> fetchAll(QStringList ids, Fetch fetch)
     co_return results;
 }
 
+/// A thread, or nothing if it was deleted after its id was listed.
+QCoro::Task<Gmail::Result<std::optional<QJsonObject>>> threadIfExists(Gmail::Client client, QString id)
+{
+    Gmail::Result<QJsonObject> thread = co_await client.thread(id);
+    if (!thread) {
+        if (thread.error().kind == Gmail::Error::Kind::NotFound) {
+            co_return std::optional<QJsonObject>();
+        }
+        co_return std::unexpected(thread.error());
+    }
+    co_return std::move(*thread);
+}
+
+}
+
+QCoro::Task<Gmail::Result<QList<Mail::Thread>>> threads(Gmail::Client client, QStringList ids)
+{
+    const Gmail::Result<QList<std::optional<QJsonObject>>> json = co_await fetchAll<std::optional<QJsonObject>>(ids, [&client](const QString &id) {
+        return threadIfExists(client, id);
+    });
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    QList<Mail::Thread> result;
+    for (const std::optional<QJsonObject> &thread : *json) {
+        if (thread) {
+            result.append(Gmail::parseThread(*thread));
+        }
+    }
+    co_return result;
 }
 
 QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringList labelIds, QString pageToken, int count, QSet<QString> loaded)
@@ -52,17 +83,11 @@ QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringL
     missing.removeIf([&](const QString &id) {
         return loaded.contains(id);
     });
-    const Gmail::Result<QList<QJsonObject>> json = co_await fetchAll<QJsonObject>(missing, [&client](const QString &id) {
-        return client.thread(id);
-    });
-    if (!json) {
-        co_return std::unexpected(json.error());
+    Gmail::Result<QList<Mail::Thread>> fetched = co_await threads(client, missing);
+    if (!fetched) {
+        co_return std::unexpected(fetched.error());
     }
-    ThreadPage result{.threads = {}, .nextPageToken = page->nextPageToken};
-    for (const QJsonObject &thread : *json) {
-        result.threads.append(Gmail::parseThread(thread));
-    }
-    co_return result;
+    co_return ThreadPage{.threads = std::move(*fetched), .nextPageToken = page->nextPageToken};
 }
 
 QCoro::Task<Gmail::Result<QHash<QString, Mail::LabelCounts>>> labelCounts(Gmail::Client client, QStringList labelIds)

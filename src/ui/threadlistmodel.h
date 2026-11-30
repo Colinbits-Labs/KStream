@@ -37,6 +37,8 @@ public:
     /// Replaces threads that are already loaded and appends the rest.
     void mergeThreads(const QList<Mail::Thread> &threads);
     [[nodiscard]] QSet<QString> threadIds() const;
+    /// Each loaded thread's message ids, by thread id.
+    [[nodiscard]] QHash<QString, QSet<QString>> messageIds() const;
 
     [[nodiscard]] int rowCount(const QModelIndex &parent = {}) const override;
     [[nodiscard]] QVariant data(const QModelIndex &index, int role) const override;
@@ -44,11 +46,18 @@ public:
 
     [[nodiscard]] const Mail::Thread &thread(int row) const;
     [[nodiscard]] QModelIndex indexOf(const QString &threadId) const;
-    /// The thread with @p threadId, or nullptr. Invalidated by setThreads() and mergeThreads().
+    /// The thread with @p threadId, or nullptr. Invalidated by setThreads(),
+    /// mergeThreads(), removeMessages() and removeThreads().
     [[nodiscard]] const Mail::Thread *find(const QString &threadId) const;
 
     /// Adds and removes labels on whole threads, like Gmail's threads.modify.
     void modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
+    /// Adds and removes labels on single messages, as history.list reports
+    /// them. Messages that are not loaded are skipped.
+    void applyLabelChanges(const QList<Mail::LabelChange> &changes);
+    /// Removes messages; a thread left without any is removed too.
+    void removeMessages(const QSet<QString> &messageIds);
+    void removeThreads(const QSet<QString> &threadIds);
 
     [[nodiscard]] int unreadCount(const Mail::MailboxQuery &query) const;
     [[nodiscard]] int count(const Mail::MailboxQuery &query) const;

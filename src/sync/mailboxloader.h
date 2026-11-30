@@ -29,6 +29,10 @@ struct ThreadPage {
 /// from the result.
 [[nodiscard]] QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringList labelIds, QString pageToken, int count, QSet<QString> loaded);
 
+/// The threads with @p ids, in that order, with their messages' metadata.
+/// Threads deleted since their ids were listed are left out.
+[[nodiscard]] QCoro::Task<Gmail::Result<QList<Mail::Thread>>> threads(Gmail::Client client, QStringList ids);
+
 /// Gmail's thread counts for each of @p labelIds.
 [[nodiscard]] QCoro::Task<Gmail::Result<QHash<QString, Mail::LabelCounts>>> labelCounts(Gmail::Client client, QStringList labelIds);
 
