@@ -65,6 +65,13 @@ private Q_SLOTS:
         QCOMPARE(m_gmail.threadGets, QStringList{u"18c0ffee0000a000"_s});
     }
 
+    void threadsSkipsDeletedThreads()
+    {
+        const auto threads = QCoro::waitFor(Sync::threads(m_gmail.client(), {u"18c0ffee0000a001"_s, u"deleted"_s}));
+        QVERIFY(threads.has_value());
+        QCOMPARE(ids(*threads), QStringList{u"18c0ffee0000a001"_s});
+    }
+
     void labelCountsByLabel()
     {
         const auto counts = QCoro::waitFor(Sync::labelCounts(m_gmail.client(), {u"INBOX"_s, u"CATEGORY_SOCIAL"_s, u"Label_1"_s}));

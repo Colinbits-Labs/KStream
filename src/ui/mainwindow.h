@@ -17,6 +17,7 @@
 
 class KBusyIndicatorWidget;
 class QLabel;
+class QTimer;
 class KToggleAction;
 class QStackedWidget;
 class QLineEdit;
@@ -57,6 +58,12 @@ public:
     [[nodiscard]] ThreadListView *threadList() const;
     [[nodiscard]] ReaderView *reader() const;
     [[nodiscard]] ThreadListModel *threads() const;
+
+Q_SIGNALS:
+    /// New messages found by live updates, with their labels on arrival.
+    /// Not emitted for mail that is simply loaded, or once Gmail's history
+    /// has expired and everything is reloaded.
+    void mailArrived(const QList<KStream::Gmail::HistoryMessage> &messages);
 
 protected:
     bool queryClose() override;
@@ -101,7 +108,16 @@ private:
     /// that is not already loading.
     void updatePaging();
     [[nodiscard]] bool isLoadingCurrentMailbox() const;
-    QCoro::Task<> loadCounts();
+    /// @p quiet keeps it out of the activity footer, for background updates.
+    QCoro::Task<> loadCounts(bool quiet = false);
+    /// Starts the timer for the next live update, if signed in.
+    void schedulePoll();
+    /// Applies what changed in Gmail since m_historyId.
+    QCoro::Task<> poll();
+    /// Gmail forgot m_historyId, so start over from what it has now.
+    QCoro::Task<> reloadAfterExpiredHistory();
+    /// Drops every loaded thread and reloads the current mailbox and counts.
+    void reloadEverything();
     /// Reloads the current mailbox and every count from Gmail.
     void refresh();
     /// Signed in and showing a mailbox, rather than the demo or welcome page.
@@ -135,6 +151,11 @@ private:
     /// Where each mailbox's next page starts, by its label ids; empty once
     /// Gmail has no more, missing until its first page has loaded.
     QHash<QStringList, QString> m_pageTokens;
+    /// Where the next live update starts; empty when signed out.
+    QString m_historyId;
+    QTimer *m_pollTimer;
+    /// Polls that failed in a row; one failure alone is not worth a warning.
+    int m_pollFailures = 0;
 };
 
 }

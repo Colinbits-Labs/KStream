@@ -86,12 +86,24 @@ public:
             thread.insert(u"id"_s, id);
             return {thread};
         });
+        // startHistoryId=1 has expired; "paged" continues on a second page,
+        // where a message arrives in the "deleted" thread.
         m_server.route(u"/gmail/v1/users/me/history"_s, [this](const QHttpServerRequest &request) -> QHttpServerResponse {
             queries.append(request.query());
-            if (request.query().queryItemValue(u"startHistoryId"_s) == u"1"_s) {
+            const QString start = request.query().queryItemValue(u"startHistoryId"_s);
+            if (start == u"1"_s) {
                 return {errorBody(u"Requested entity was not found."_s), Status::NotFound};
             }
-            return {gmailFixture(u"history.json"_s)};
+            if (request.query().queryItemValue(u"pageToken"_s) == u"hist-2"_s) {
+                const QJsonObject message{{u"id"_s, u"18c0ffee0000b001"_s}, {u"threadId"_s, u"deleted"_s}, {u"labelIds"_s, QJsonArray{u"INBOX"_s}}};
+                const QJsonObject record{{u"id"_s, u"98770"_s}, {u"messagesAdded"_s, QJsonArray{QJsonObject{{u"message"_s, message}}}}};
+                return {QJsonObject{{u"history"_s, QJsonArray{record}}, {u"historyId"_s, u"98770"_s}}};
+            }
+            QJsonObject page = gmailFixture(u"history.json"_s);
+            if (start == u"paged"_s) {
+                page.insert(u"nextPageToken"_s, u"hist-2"_s);
+            }
+            return {page};
         });
         m_server.route(u"/gmail/v1/users/me/drafts"_s, [] -> QHttpServerResponse {
             return {errorBody(u"Request had insufficient authentication scopes."_s), Status::Forbidden};

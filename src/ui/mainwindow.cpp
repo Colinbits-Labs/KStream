@@ -9,6 +9,7 @@
 #include "mailboxbanner.h"
 #include "readerview.h"
 #include "sidebar.h"
+#include "sync/historysync.h"
 #include "sync/mailboxloader.h"
 #include "threaddelegate.h"
 #include "threadlistmodel.h"
@@ -34,6 +35,7 @@
 #include <QPointer>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
@@ -59,6 +61,13 @@ QHash<QString, QString> readerLabelNames(const QList<Mail::Label> &labels)
 
 /// Threads per mailbox page; one threads.list call.
 constexpr int MailboxPageSize = 25;
+
+/// How often live updates poll history.list (2 quota units when nothing
+/// changed). Hidden windows still poll, so new-mail notifications work.
+constexpr auto PollVisible = std::chrono::seconds(30);
+constexpr auto PollHidden = std::chrono::minutes(2);
+/// Polls that may fail in a row before the banner says so.
+constexpr int PollFailuresShown = 3;
 }
 
 MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
@@ -78,7 +87,13 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     , m_reader(new ReaderView(this))
     , m_splitter(new QSplitter(this))
     , m_search(new QLineEdit(this))
+    , m_pollTimer(new QTimer(this))
 {
+    // Single shot and restarted after each poll, so polls never overlap.
+    m_pollTimer->setSingleShot(true);
+    connect(m_pollTimer, &QTimer::timeout, this, [this] {
+        QCoro::connect(poll(), this, [] { });
+    });
     m_list->setModel(m_filter);
     m_list->setItemDelegate(new ThreadDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -212,6 +227,9 @@ void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &l
 
 void MainWindow::showWelcome(const QString &error)
 {
+    m_historyId.clear();
+    m_pollTimer->stop();
+    m_pollFailures = 0;
     m_banner->reset();
     m_pages->setCurrentWidget(m_welcome);
     setCaption(i18nc("@title:window", "Welcome"));
@@ -250,6 +268,10 @@ QCoro::Task<> MainWindow::restoreSession()
 
 QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
 {
+    // Taken before anything loads, so changes made while loading are
+    // replayed by the first poll rather than missed; replaying is harmless.
+    m_historyId = profile.historyId;
+    schedulePoll();
     const Gmail::Result<QList<QJsonObject>> labels = co_await m_account->client().labels();
     // Selects the Inbox, which loads it.
     showMailbox(profile.emailAddress, labels ? Gmail::parseUserLabels(*labels) : QList<Mail::Label>{}, {});
@@ -295,9 +317,12 @@ QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load 
     }
 }
 
-QCoro::Task<> MainWindow::loadCounts()
+QCoro::Task<> MainWindow::loadCounts(bool quiet)
 {
-    const ActivityGuard busy = startActivity(i18nc("@info:status", "Updating counts…"));
+    std::optional<ActivityGuard> busy;
+    if (!quiet) {
+        busy.emplace(startActivity(i18nc("@info:status", "Updating counts…")));
+    }
     const QString email = m_account->email();
     const Gmail::Result<QHash<QString, Mail::LabelCounts>> counts = co_await Sync::labelCounts(m_account->client(), m_sidebar->countedLabelIds());
     if (m_account->email() != email) {
@@ -322,6 +347,93 @@ void MainWindow::refresh()
     m_pageTokens.clear();
     QCoro::connect(loadMailbox(m_filter->query().requiredLabels, m_mailboxTitle, Load::Reload), this, [] { });
     QCoro::connect(loadCounts(), this, [] { });
+}
+
+void MainWindow::schedulePoll()
+{
+    if (m_historyId.isEmpty()) {
+        return;
+    }
+    m_pollTimer->start(isVisible() && !isMinimized() ? PollVisible : PollHidden);
+}
+
+QCoro::Task<> MainWindow::poll()
+{
+    const auto reschedule = qScopeGuard([self = QPointer(this)] {
+        if (self) {
+            self->schedulePoll();
+        }
+    });
+    // A page downloaded before a change but merged after this poll would
+    // undo it, so wait for loads to finish; the next poll catches up.
+    const bool loading = std::ranges::any_of(m_activities, [](const Activity &activity) {
+        return activity.mailbox.has_value();
+    });
+    if (!isOnline() || loading) {
+        co_return;
+    }
+    const QString email = m_account->email();
+    const QString start = m_historyId;
+    Gmail::Result<Sync::HistoryUpdate> update = co_await Sync::changesSince(m_account->client(), start, m_threads->messageIds(), m_pageTokens.keys());
+    if (m_account->email() != email || m_historyId != start) {
+        co_return;
+    }
+    if (!update) {
+        const Gmail::Error &error = update.error();
+        if (error.kind == Gmail::Error::Kind::NotFound) {
+            co_await reloadAfterExpiredHistory();
+            co_return;
+        }
+        if (++m_pollFailures >= PollFailuresShown || error.kind == Gmail::Error::Kind::Auth) {
+            m_banner->showWarning(MailboxBanner::Source::Updates, i18nc("@info", "Could not check for new mail: %1", error.message), m_refresh);
+        }
+        co_return;
+    }
+    m_pollFailures = 0;
+    m_banner->clearWarning(MailboxBanner::Source::Updates);
+    m_historyId = update->historyId;
+    m_lastUpdated = QDateTime::currentDateTime();
+    updateActivity();
+    if (update->historyId == start) {
+        co_return;
+    }
+
+    if (update->reloadNeeded) {
+        reloadEverything();
+    } else {
+        m_threads->removeMessages(update->plan.deletedMessages);
+        m_threads->removeThreads(update->goneThreads);
+        m_threads->applyLabelChanges(update->plan.labelChanges);
+        m_threads->mergeThreads(update->threads);
+        // Unread counts change with mail in mailboxes that are not loaded too.
+        QCoro::connect(loadCounts(true), this, [] { });
+    }
+    if (!update->plan.arrived.isEmpty()) {
+        Q_EMIT mailArrived(update->plan.arrived);
+    }
+}
+
+QCoro::Task<> MainWindow::reloadAfterExpiredHistory()
+{
+    const QString email = m_account->email();
+    const Gmail::Result<Gmail::Profile> profile = co_await m_account->client().profile();
+    if (m_account->email() != email) {
+        co_return;
+    }
+    if (!profile) {
+        m_banner->showWarning(MailboxBanner::Source::Updates, i18nc("@info", "Could not check for new mail: %1", profile.error().message), m_refresh);
+        co_return;
+    }
+    m_historyId = profile->historyId;
+    reloadEverything();
+}
+
+void MainWindow::reloadEverything()
+{
+    // Loading skips threads it already has, so stale copies must go first.
+    m_threads->setThreads({});
+    showCurrentThread();
+    refresh();
 }
 
 bool MainWindow::isOnline() const

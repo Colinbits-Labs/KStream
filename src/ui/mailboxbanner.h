@@ -22,6 +22,7 @@ public:
         Labels,
         Mailbox,
         Counts,
+        Updates,
     };
 
     explicit MailboxBanner(QWidget *parent = nullptr);
