@@ -107,6 +107,9 @@ milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
   item ids; `gh project item-edit` with the Status field id and option id
   (`gh project field-list 3 --owner cwood --format json`) sets the column.
   Close the issue (`Closes #N` in the commit) when its criteria are met.
+- A commit for a story names its issue at the end of the subject, e.g.
+  `Load each mailbox from Gmail (#48)`, so `git log --oneline` maps to the
+  board. Subjects stay within 50 characters including the number.
 
 ## Google OAuth client
 
