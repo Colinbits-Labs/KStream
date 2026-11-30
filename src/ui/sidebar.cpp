@@ -112,13 +112,7 @@ void Sidebar::setAccount(const QString &account, const QList<Mail::Label> &label
 
     auto *accountHeader = makeHeader(account);
     m_model->appendRow(accountHeader);
-    auto *inbox = addMailbox(accountHeader, i18nc("@item mailbox", "Inbox"), u"mail-folder-inbox"_s, {L::Inbox});
-    m_mailboxes.insert(Mailbox::Inbox, inbox);
-    addMailbox(inbox, i18nc("@item inbox category", "Primary"), u"im-user"_s, {L::Inbox, L::CategoryPersonal});
-    addMailbox(inbox, i18nc("@item inbox category", "Social"), u"system-users"_s, {L::Inbox, L::CategorySocial});
-    addMailbox(inbox, i18nc("@item inbox category", "Promotions"), u"tag"_s, {L::Inbox, L::CategoryPromotions});
-    addMailbox(inbox, i18nc("@item inbox category", "Updates"), u"dialog-information"_s, {L::Inbox, L::CategoryUpdates});
-    addMailbox(inbox, i18nc("@item inbox category", "Forums"), u"dialog-messages"_s, {L::Inbox, L::CategoryForums});
+    m_mailboxes.insert(Mailbox::Inbox, addMailbox(accountHeader, i18nc("@item mailbox", "Inbox"), u"mail-folder-inbox"_s, {L::Inbox}));
     m_mailboxes.insert(Mailbox::Starred, addMailbox(accountHeader, i18nc("@item mailbox", "Starred"), u"starred"_s, {L::Starred}));
     m_mailboxes.insert(Mailbox::Sent, addMailbox(accountHeader, i18nc("@item mailbox", "Sent"), u"mail-folder-sent"_s, {L::Sent}));
     auto *drafts = addMailbox(accountHeader, i18nc("@item mailbox", "Drafts"), u"document-edit"_s, {L::Draft});
@@ -127,6 +121,15 @@ void Sidebar::setAccount(const QString &account, const QList<Mail::Label> &label
     m_mailboxes.insert(Mailbox::AllMail, addMailbox(accountHeader, i18nc("@item mailbox", "All Mail"), u"folder-mail"_s, {}));
     m_mailboxes.insert(Mailbox::Spam, addMailbox(accountHeader, i18nc("@item mailbox", "Spam"), u"mail-mark-junk"_s, {L::Spam}));
     m_mailboxes.insert(Mailbox::Trash, addMailbox(accountHeader, i18nc("@item mailbox", "Trash"), u"user-trash"_s, {L::Trash}));
+
+    // Like Gmail's sidebar: each category holds all of its mail, archived or
+    // not, and Primary is not listed.
+    auto *categoriesHeader = makeHeader(i18nc("@title sidebar section", "Categories"));
+    m_model->appendRow(categoriesHeader);
+    addMailbox(categoriesHeader, i18nc("@item mail category", "Social"), u"system-users"_s, {L::CategorySocial});
+    addMailbox(categoriesHeader, i18nc("@item mail category", "Updates"), u"dialog-information"_s, {L::CategoryUpdates});
+    addMailbox(categoriesHeader, i18nc("@item mail category", "Forums"), u"dialog-messages"_s, {L::CategoryForums});
+    addMailbox(categoriesHeader, i18nc("@item mail category", "Promotions"), u"tag"_s, {L::CategoryPromotions});
 
     if (!labels.isEmpty()) {
         auto *labelsHeader = makeHeader(i18nc("@title sidebar section", "Labels"));
@@ -137,8 +140,6 @@ void Sidebar::setAccount(const QString &account, const QList<Mail::Label> &label
     }
 
     expandAll();
-    // Categories start collapsed, like Mimestream's inbox disclosure.
-    collapse(inbox->index());
     refreshCounts();
 }
 

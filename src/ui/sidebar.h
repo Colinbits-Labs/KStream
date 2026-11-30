@@ -18,7 +18,7 @@ namespace KStream::Ui
 
 class ThreadListModel;
 
-/// Mailboxes, inbox categories and user labels, with unread counts, in the
+/// Mailboxes, categories and user labels, with unread counts, in the
 /// style of Dolphin's Places panel.
 class Sidebar : public QTreeView
 {
@@ -55,8 +55,7 @@ public:
 
     void select(Mailbox mailbox);
 
-    /// The label each mailbox's count comes from: its most specific one, so an
-    /// inbox category counts its CATEGORY_* label. All Mail has none.
+    /// The label each mailbox's count comes from. All Mail has none.
     [[nodiscard]] QStringList countedLabelIds() const;
     /// Shows Gmail's counts instead of counting the loaded threads, which are
     /// only part of the mailbox. Cleared by setAccount().

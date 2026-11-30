@@ -104,6 +104,21 @@ private Q_SLOTS:
         QCOMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 42);
     }
 
+    void categoriesHoldAllTheirMail()
+    {
+        Ui::ThreadListModel model;
+        Ui::Sidebar sidebar(&model);
+        sidebar.setAccount(u"me@example.com"_s, {});
+        const QModelIndex categories = sidebar.model()->index(1, 0);
+        QCOMPARE(categories.data(Qt::DisplayRole).toString(), u"Categories"_s);
+        QStringList queried;
+        for (int row = 0; row < sidebar.model()->rowCount(categories); ++row) {
+            queried.append(sidebar.model()->index(row, 0, categories).data(Ui::Sidebar::QueryRole).toStringList());
+        }
+        QCOMPARE(queried, (QStringList{L::CategorySocial, L::CategoryUpdates, L::CategoryForums, L::CategoryPromotions}));
+        QCOMPARE(sidebar.model()->rowCount(sidebar.model()->index(0, 0, sidebar.model()->index(0, 0))), 0);
+    }
+
     void refreshIsInViewMenuButDisabledInDemo()
     {
         QAction *refresh = action(KStandardAction::name(KStandardAction::Redisplay));

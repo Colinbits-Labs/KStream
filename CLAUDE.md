@@ -49,7 +49,8 @@ tests link the real code.
 - Online only: mail is loaded from the Gmail API on demand and nothing is
   cached on disk. A local cache and offline mode are deferred (#8, #13).
 - "All Mail" is every thread without `SPAM`/`TRASH`; it is not a label.
-- Inbox categories are `INBOX` + `CATEGORY_*`.
+- Categories are their `CATEGORY_*` label alone, as in Gmail's sidebar: all
+  mail in the category, archived or not. Primary is not listed.
 
 ## Modern C++ / Qt rules
 
