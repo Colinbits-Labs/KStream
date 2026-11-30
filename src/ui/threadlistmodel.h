@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Colin Wood
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 #include "mail/mailboxquery.h"

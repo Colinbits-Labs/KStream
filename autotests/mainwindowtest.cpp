@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Colin Wood
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "ui/mainwindow.h"
 #include "demo/demomailbox.h"
 #include "mail/labels.h"

@@ -67,6 +67,13 @@ tests link the real code.
   bar. Gmail single-key shortcuts (c, e, #, j/k, s, g then i, ...) are the
   defaults.
 - Comments explain why, never what. No emojis in logs.
+- Every source file starts with SPDX headers
+  (`SPDX-FileCopyrightText: 2026 Colin Wood`,
+  `SPDX-License-Identifier: GPL-3.0-or-later`). Files ported from Mailbox add
+  `SPDX-FileCopyrightText: 2026 Yauhen Shulitski` and keep `MIT` as an
+  additional `SPDX-License-Identifier` line.
+- The repo is public: demo data and tests use fictional names and
+  `.example` domains, never real companies or people.
 
 ## Commands
 
@@ -87,9 +94,12 @@ Visual changes need a screenshot under Breeze Light and Breeze Dark (point
 
 ## Reference
 
+- License: GPL-3.0-or-later (`LICENSES/`), compatible with the KDE PIM libraries
+  we will link (mimetreeparser pulls in GPL libkleo).
 - Prior art: github.com/jsnjack/mailbox (Go/GTK, MIT). Its `internal/syncer`,
   `internal/gmailapi`, `internal/store` and `internal/emailhtml` are the spec
   for M2/M3; ported files keep its MIT copyright notice.
+- Mimestream is the UX reference only: never copy its name, icons or artwork.
 - KDE HIG: https://develop.kde.org/hig/
 
 ## Milestones

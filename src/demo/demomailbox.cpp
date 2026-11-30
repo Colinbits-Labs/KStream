@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Colin Wood
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "demomailbox.h"
 
 #include "mail/labels.h"
@@ -44,7 +47,7 @@ const QList<Template> &templates()
          L::CategoryPersonal,
          {},
          false},
-        {{u"GitHub"_s, u"notifications@github.com"_s},
+        {{u"CodeForge"_s, u"notifications@codeforge.example"_s},
          u"[kstream] CI passed on main"_s,
          u"All checks have passed for the latest commit on main.\n\nbuild (arch): success\nlint: success\ntests (asan): success"_s,
          L::CategoryUpdates,
@@ -80,7 +83,7 @@ const QList<Template> &templates()
          L::CategoryPersonal,
          u"Label_work"_s,
          false},
-        {{u"Spotify"_s, u"no-reply@spotify.example"_s},
+        {{u"Tunewave"_s, u"no-reply@tunewave.example"_s},
          u"Your weekly mixtape is ready"_s,
          u"Thirty songs picked for you, updated every Monday."_s,
          L::CategoryPromotions,
@@ -98,7 +101,7 @@ const QList<Template> &templates()
          L::CategoryPersonal,
          u"Label_work"_s,
          false},
-        {{u"Meetup"_s, u"info@meetup.example"_s},
+        {{u"Gatherly"_s, u"info@gatherly.example"_s},
          u"New event: Go & Rust night"_s,
          u"A new event was posted in Systems Programmers. 42 people are going."_s,
          L::CategorySocial,
@@ -116,7 +119,7 @@ const QList<Template> &templates()
          L::CategoryPersonal,
          u"Label_family"_s,
          false},
-        {{u"Linear"_s, u"notifications@linear.example"_s},
+        {{u"Tracklist"_s, u"notifications@tracklist.example"_s},
          u"KS-112 assigned to you: Thread list jumps on sync"_s,
          u"Dana assigned KS-112 to you.\n\nThe selection moves when a sync inserts threads above the current one."_s,
          L::CategoryUpdates,
