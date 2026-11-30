@@ -60,9 +60,11 @@ Result<ClientCredentials> ClientCredentials::load()
         return fromJson(file.readAll());
     }
 
+    // Not QStringLiteral: builds without a client (CI, fresh clones) make these
+    // empty literals, which clazy rejects.
     ClientCredentials builtIn{
-        .clientId = QStringLiteral(KSTREAM_GOOGLE_CLIENT_ID),
-        .clientSecret = QStringLiteral(KSTREAM_GOOGLE_CLIENT_SECRET),
+        .clientId = QString::fromLatin1(KSTREAM_GOOGLE_CLIENT_ID),
+        .clientSecret = QString::fromLatin1(KSTREAM_GOOGLE_CLIENT_SECRET),
     };
     if (builtIn.clientId.isEmpty() || builtIn.clientSecret.isEmpty()) {
         return std::unexpected(configurationError(
