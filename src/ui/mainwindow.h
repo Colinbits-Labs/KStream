@@ -9,12 +9,18 @@
 #include <KXmlGuiWindow>
 
 #include <QCoroTask>
+#include <QDateTime>
+#include <QScopeGuard>
 
+#include <functional>
+#include <optional>
+
+class KBusyIndicatorWidget;
 class KMessageWidget;
+class QLabel;
 class KToggleAction;
 class QStackedWidget;
 class QLineEdit;
-class QListView;
 class QSplitter;
 
 namespace KStream::Gmail
@@ -29,6 +35,7 @@ class ReaderView;
 class Sidebar;
 class ThreadFilterModel;
 class ThreadListModel;
+class ThreadListView;
 class WelcomePage;
 
 /// The three-pane window: sidebar, thread list, reader, or the welcome page
@@ -47,7 +54,7 @@ public:
     void showMailbox(const QString &account, const QList<Mail::Label> &labels, QList<Mail::Thread> threads);
     void showWelcome(const QString &error = {});
 
-    [[nodiscard]] QListView *threadList() const;
+    [[nodiscard]] ThreadListView *threadList() const;
     [[nodiscard]] ReaderView *reader() const;
     [[nodiscard]] ThreadListModel *threads() const;
 
@@ -55,19 +62,36 @@ protected:
     bool queryClose() override;
 
 private:
+    /// Work in progress against Gmail, shown in the sidebar footer.
+    struct Activity {
+        quint64 id;
+        QString description;
+        /// The mailbox being loaded, if that is what this activity does.
+        std::optional<QStringList> mailbox;
+    };
+    using ActivityGuard = QScopeGuard<std::function<void()>>;
+
+    /// Shows @p description in the activity footer until the returned guard is
+    /// destroyed, which a coroutine's early co_return also does.
+    [[nodiscard]] ActivityGuard startActivity(const QString &description, std::optional<QStringList> mailbox = {});
+    void updateActivity();
+    /// Says why the thread list is empty: loading, empty mailbox or no search hits.
+    void updatePlaceholder();
+
     void setupActions();
     void updateActions();
     void showCurrentThread();
     [[nodiscard]] QStringList selectedThreadIds() const;
     void modifySelection(const QStringList &add, const QStringList &remove);
     void moveCurrent(int delta);
-    void showWarning(const QString &text);
+    /// @p retry adds the Refresh action to the banner, which reloads what failed.
+    void showWarning(const QString &text, bool retry = false);
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
     QCoro::Task<> openAccount(Gmail::Profile profile);
     /// Fetches the newest page of the mailbox with @p labelIds into the model;
     /// unless @p reload, threads that are already loaded are not fetched again.
-    QCoro::Task<> loadMailbox(QStringList labelIds, bool reload);
+    QCoro::Task<> loadMailbox(QStringList labelIds, QString title, bool reload);
     QCoro::Task<> loadCounts();
     /// Reloads the current mailbox and every count from Gmail.
     void refresh();
@@ -83,7 +107,10 @@ private:
     QWidget *m_mailbox;
     KMessageWidget *m_banner;
     Sidebar *m_sidebar;
-    QListView *m_list;
+    QWidget *m_activityFooter;
+    KBusyIndicatorWidget *m_activitySpinner;
+    QLabel *m_activityLabel;
+    ThreadListView *m_list;
     ReaderView *m_reader;
     QSplitter *m_splitter;
     QLineEdit *m_search;
@@ -91,6 +118,11 @@ private:
     KToggleAction *m_star = nullptr;
     QAction *m_signOut = nullptr;
     QAction *m_refresh = nullptr;
+    QList<Activity> m_activities;
+    quint64 m_nextActivityId = 0;
+    /// When the last activity finished; invalid until something has loaded.
+    QDateTime m_lastUpdated;
+    QString m_mailboxTitle;
 };
 
 }

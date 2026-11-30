@@ -19,6 +19,7 @@ target_sources(kstreamcore PRIVATE
     ui/sidebar.cpp ui/sidebar.h
     ui/threaddelegate.cpp ui/threaddelegate.h
     ui/threadlistmodel.cpp ui/threadlistmodel.h
+    ui/threadlistview.cpp ui/threadlistview.h
     ui/welcomepage.cpp ui/welcomepage.h
 )
 
