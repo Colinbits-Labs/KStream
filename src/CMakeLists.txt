@@ -12,6 +12,7 @@ target_sources(kstreamcore PRIVATE
     gmail/client.cpp gmail/client.h
     gmail/clientcredentials.cpp gmail/clientcredentials.h
     gmail/error.h
+    gmail/parse.cpp gmail/parse.h
     ui/mainwindow.cpp ui/mainwindow.h
     ui/readerview.cpp ui/readerview.h
     ui/sidebar.cpp ui/sidebar.h
@@ -47,6 +48,7 @@ target_link_libraries(kstreamcore PUBLIC
     KF6::ConfigWidgets
     KF6::CoreAddons
     KF6::I18n
+    KF6::Mime
     KF6::WidgetsAddons
     KF6::XmlGui
 )

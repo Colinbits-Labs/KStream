@@ -27,8 +27,7 @@ Mail::Thread makeThread(const QString &id, QSet<QString> labels, const QString &
                         .date = QDateTime(QDate(2026, 11, 28), QTime(9, 0)),
                         .snippet = u"snippet "_s + id,
                         .body = {},
-                        .unread = labels.contains(L::Unread)}};
-    thread.labelIds = std::move(labels);
+                        .labelIds = std::move(labels)}};
     return thread;
 }
 
@@ -76,18 +75,21 @@ private Q_SLOTS:
         QCOMPARE(model.count({}), 2);
     }
 
-    void markReadClearsMessageFlags()
+    void modifyLabelsChangesEveryMessage()
     {
+        auto thread = makeThread(u"a"_s, {L::Inbox});
+        thread.messages.append(makeThread(u"a"_s, {L::Inbox, L::Unread}).messages);
         Ui::ThreadListModel model;
-        model.setThreads({makeThread(u"a"_s, {L::Inbox, L::Unread})});
-        QVERIFY(model.thread(0).messages.constFirst().unread);
+        model.setThreads({thread});
+        QVERIFY(model.index(0).data(Ui::ThreadListModel::UnreadRole).toBool());
 
         model.modifyLabels({u"a"_s}, {}, {L::Unread});
         QVERIFY(!model.index(0).data(Ui::ThreadListModel::UnreadRole).toBool());
-        QVERIFY(!model.thread(0).messages.constFirst().unread);
 
-        model.modifyLabels({u"a"_s}, {L::Unread}, {});
-        QVERIFY(model.thread(0).messages.constLast().unread);
+        model.modifyLabels({u"a"_s}, {L::Unread}, {L::Inbox});
+        for (const auto &message : model.thread(0).messages) {
+            QCOMPARE(message.labelIds, QSet<QString>{L::Unread});
+        }
     }
 
     void searchMatchesSubjectSnippetAndSender()
@@ -115,7 +117,7 @@ private Q_SLOTS:
         QCOMPARE(first.threads.size(), 100);
         for (qsizetype i = 0; i < first.threads.size(); ++i) {
             QCOMPARE(first.threads.at(i).subject, second.threads.at(i).subject);
-            QCOMPARE(first.threads.at(i).labelIds, second.threads.at(i).labelIds);
+            QCOMPARE(first.threads.at(i).labelIds(), second.threads.at(i).labelIds());
         }
     }
 

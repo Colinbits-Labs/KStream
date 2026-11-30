@@ -61,6 +61,7 @@ private:
     [[nodiscard]] QStringList selectedThreadIds() const;
     void modifySelection(const QStringList &add, const QStringList &remove);
     void moveCurrent(int delta);
+    void showWarning(const QString &text);
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
     QCoro::Task<> openAccount(Gmail::Profile profile);

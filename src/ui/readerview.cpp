@@ -3,6 +3,8 @@
 
 #include "readerview.h"
 
+#include "mail/labels.h"
+
 #include <KLocalizedString>
 
 #include <QHBoxLayout>
@@ -180,7 +182,7 @@ void ReaderView::setThread(const Mail::Thread &thread)
     qDeleteAll(m_conversation->findChildren<MessageCard *>(Qt::FindDirectChildrenOnly));
     for (qsizetype i = 0; i < thread.messages.size(); ++i) {
         const auto &message = thread.messages.at(i);
-        const bool expanded = message.unread || i == thread.messages.size() - 1;
+        const bool expanded = message.hasLabel(Mail::Labels::Unread) || i == thread.messages.size() - 1;
         m_messages->addWidget(new MessageCard(message, expanded, m_conversation));
     }
     m_stack->setCurrentIndex(1);

@@ -21,6 +21,8 @@ struct Error {
         Network,
         /// The Gmail API answered with an error (quota, permissions, bad request).
         Api,
+        /// The requested resource does not exist, or a history id has expired.
+        NotFound,
         /// The system keyring was unavailable or refused access.
         Keyring,
     };

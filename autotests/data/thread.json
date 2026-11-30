@@ -1,0 +1,43 @@
+{
+  "id": "18c0ffee0000a001",
+  "historyId": "98760",
+  "messages": [
+    {
+      "id": "18c0ffee0000a001",
+      "threadId": "18c0ffee0000a001",
+      "labelIds": ["INBOX", "CATEGORY_PERSONAL", "Label_1"],
+      "snippet": "Let&#39;s go over the history.list proposal &amp; the backoff plan",
+      "historyId": "98701",
+      "internalDate": "1795939200000",
+      "sizeEstimate": 48213,
+      "payload": {
+        "mimeType": "multipart/mixed",
+        "headers": [
+          {"name": "From", "value": "\"Raman, Priya\" <priya@example.com>"},
+          {"name": "To", "value": "me@example.com, \"Feld, Marcus\" <marcus@example.com>"},
+          {"name": "Subject", "value": "Design review: sync engine"},
+          {"name": "Date", "value": "Sun, 29 Nov 2026 08:00:00 +0000"},
+          {"name": "Message-ID", "value": "<review-1@example.com>"}
+        ]
+      }
+    },
+    {
+      "id": "18c0ffee0000a002",
+      "threadId": "18c0ffee0000a001",
+      "labelIds": ["INBOX", "SENT", "UNREAD"],
+      "snippet": "Thursday works",
+      "historyId": "98760",
+      "internalDate": "1795944600000",
+      "sizeEstimate": 2310,
+      "payload": {
+        "mimeType": "multipart/alternative",
+        "headers": [
+          {"name": "FROM", "value": "Me <me@example.com>"},
+          {"name": "to", "value": "priya@example.com"},
+          {"name": "subject", "value": "Re: Design review: sync engine"},
+          {"name": "In-Reply-To", "value": "<review-1@example.com>"}
+        ]
+      }
+    }
+  ]
+}

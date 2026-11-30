@@ -1,0 +1,8 @@
+{
+  "threads": [
+    {"id": "18c0ffee0000a001", "snippet": "Thursday works", "historyId": "98760"},
+    {"id": "18c0ffee0000a000", "snippet": "Boarding passes attached", "historyId": "98650"}
+  ],
+  "nextPageToken": "page-2",
+  "resultSizeEstimate": 3
+}

@@ -178,16 +178,37 @@ Mailbox generate(int threadCount, const QDateTime &now)
         Mail::Thread thread;
         thread.id = u"thread-%1"_s.arg(i);
         thread.subject = t.subject;
-        thread.hasAttachment = t.attachment;
 
         const bool conversational = t.category == L::CategoryPersonal;
         const int messageCount = conversational ? rng.bounded(1, 5) : 1;
         const bool unread = rng.bounded(100) < (i < 30 ? 45 : 6);
+        // Labels the whole conversation shares; Gmail stores them on each message.
+        QSet<QString> shared{t.category};
+        if (!t.userLabel.isEmpty()) {
+            shared.insert(t.userLabel);
+        }
+        if (rng.bounded(100) < 9) {
+            shared.insert(L::Starred);
+        }
+        if (t.subject.endsWith(u"!!!"_s)) {
+            shared.insert(L::Spam);
+        } else if (rng.bounded(100) < 3) {
+            shared.insert(L::Trash);
+        } else if (i < 40 || rng.bounded(100) < 35) {
+            shared.insert(L::Inbox);
+        }
         QDateTime at = when.addSecs(-static_cast<qint64>(messageCount) * 1800);
         for (int m = 0; m < messageCount; ++m) {
             const bool fromMe = m % 2 == 1;
             const QString body = m == 0 ? t.body : replies.at(rng.bounded(static_cast<int>(replies.size())));
             at = at.addSecs(1800);
+            QSet<QString> labels = shared;
+            if (fromMe) {
+                labels.insert(L::Sent);
+            }
+            if (unread && m == messageCount - 1) {
+                labels.insert(L::Unread);
+            }
             thread.messages.append({
                 .id = u"%1-m%2"_s.arg(thread.id).arg(m),
                 .from = fromMe ? me : t.from,
@@ -195,30 +216,9 @@ Mailbox generate(int threadCount, const QDateTime &now)
                 .date = at,
                 .snippet = snippetOf(body),
                 .body = body,
-                .unread = unread && m == messageCount - 1,
+                .labelIds = std::move(labels),
+                .hasAttachment = t.attachment && m == 0,
             });
-        }
-
-        thread.labelIds.insert(t.category);
-        if (!t.userLabel.isEmpty()) {
-            thread.labelIds.insert(t.userLabel);
-        }
-        if (unread) {
-            thread.labelIds.insert(L::Unread);
-        }
-        if (rng.bounded(100) < 9) {
-            thread.labelIds.insert(L::Starred);
-        }
-        if (messageCount > 1) {
-            thread.labelIds.insert(L::Sent);
-        }
-
-        if (t.subject.endsWith(u"!!!"_s)) {
-            thread.labelIds.insert(L::Spam);
-        } else if (rng.bounded(100) < 3) {
-            thread.labelIds.insert(L::Trash);
-        } else if (i < 40 || rng.bounded(100) < 35) {
-            thread.labelIds.insert(L::Inbox);
         }
         box.threads.append(std::move(thread));
     }

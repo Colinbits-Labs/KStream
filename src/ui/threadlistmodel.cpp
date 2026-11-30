@@ -58,7 +58,7 @@ QVariant ThreadListModel::data(const QModelIndex &index, int role) const
     case StarredRole:
         return t.hasLabel(L::Starred);
     case AttachmentRole:
-        return t.hasAttachment;
+        return t.hasAttachment();
     default:
         return {};
     }
@@ -105,22 +105,14 @@ void ThreadListModel::modifyLabels(const QStringList &threadIds, const QStringLi
         if (!idx.isValid()) {
             continue;
         }
-        Mail::Thread &t = m_threads[idx.row()];
-        for (const QString &label : remove) {
-            t.labelIds.remove(label);
-        }
-        for (const QString &label : add) {
-            t.labelIds.insert(label);
-        }
-        // Message flags drive which messages the reader expands, so keep them
-        // consistent with the thread-level UNREAD label.
-        if (remove.contains(L::Unread)) {
-            for (auto &message : t.messages) {
-                message.unread = false;
+        // threads.modify applies the change to every message in the thread.
+        for (auto &message : m_threads[idx.row()].messages) {
+            for (const QString &label : remove) {
+                message.labelIds.remove(label);
             }
-        }
-        if (add.contains(L::Unread) && !t.messages.isEmpty()) {
-            t.messages.last().unread = true;
+            for (const QString &label : add) {
+                message.labelIds.insert(label);
+            }
         }
         Q_EMIT dataChanged(idx, idx);
     }

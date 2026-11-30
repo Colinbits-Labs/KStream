@@ -3,6 +3,7 @@
 
 #include "gmail/client.h"
 #include "gmail/clientcredentials.h"
+#include "gmailfixtures.h"
 
 #include <QCoroTask>
 #include <QHttpServer>
@@ -28,15 +29,6 @@ QJsonObject errorBody(const QString &message)
     return body;
 }
 
-QJsonObject label(const QString &id, const QString &name, const QString &type)
-{
-    QJsonObject label;
-    label.insert(u"id"_s, id);
-    label.insert(u"name"_s, name);
-    label.insert(u"type"_s, type);
-    return label;
-}
-
 }
 
 class GmailClientTest : public QObject
@@ -48,6 +40,8 @@ private:
     QTcpServer *m_tcp = nullptr;
     QNetworkAccessManager m_network;
     QStringList m_tokenRequests;
+    /// Query strings the fake server received, in order.
+    QList<QUrlQuery> m_queries;
 
     [[nodiscard]] Gmail::Client client()
     {
@@ -83,15 +77,32 @@ private Q_SLOTS:
             return {profile};
         });
         m_server.route(u"/gmail/v1/users/me/labels"_s, [] -> QHttpServerResponse {
-            QJsonArray labels;
-            labels.append(label(u"INBOX"_s, u"INBOX"_s, u"system"_s));
-            labels.append(label(u"Label_2"_s, u"Travel"_s, u"user"_s));
-            labels.append(label(u"Label_1"_s, u"Bills"_s, u"user"_s));
-            QJsonObject body;
-            body.insert(u"labels"_s, labels);
-            return {body};
+            const QJsonArray labels{
+                QJsonObject{{u"id"_s, u"INBOX"_s}, {u"name"_s, u"INBOX"_s}, {u"type"_s, u"system"_s}},
+                QJsonObject{{u"id"_s, u"Label_1"_s}, {u"name"_s, u"Bills"_s}, {u"type"_s, u"user"_s}},
+            };
+            return {QJsonObject{{u"labels"_s, labels}}};
         });
-        m_server.route(u"/gmail/v1/users/me/threads"_s, [] -> QHttpServerResponse {
+        m_server.route(u"/gmail/v1/users/me/threads"_s, [this](const QHttpServerRequest &request) -> QHttpServerResponse {
+            m_queries.append(request.query());
+            const bool secondPage = request.query().queryItemValue(u"pageToken"_s) == u"page-2"_s;
+            return {gmailFixture(secondPage ? u"threads-page2.json"_s : u"threads-page1.json"_s)};
+        });
+        m_server.route(u"/gmail/v1/users/me/threads/<arg>"_s, [this](const QString &id, const QHttpServerRequest &request) -> QHttpServerResponse {
+            m_queries.append(request.query());
+            if (id != u"18c0ffee0000a001"_s) {
+                return {errorBody(u"Requested entity was not found."_s), QHttpServerResponse::StatusCode::NotFound};
+            }
+            return {gmailFixture(u"thread.json"_s)};
+        });
+        m_server.route(u"/gmail/v1/users/me/history"_s, [this](const QHttpServerRequest &request) -> QHttpServerResponse {
+            m_queries.append(request.query());
+            if (request.query().queryItemValue(u"startHistoryId"_s) == u"1"_s) {
+                return {errorBody(u"Requested entity was not found."_s), QHttpServerResponse::StatusCode::NotFound};
+            }
+            return {gmailFixture(u"history.json"_s)};
+        });
+        m_server.route(u"/gmail/v1/users/me/drafts"_s, [] -> QHttpServerResponse {
             return {errorBody(u"Quota exceeded for quota metric"_s), QHttpServerResponse::StatusCode::Forbidden};
         });
         m_tcp = new QTcpServer(this);
@@ -102,6 +113,7 @@ private Q_SLOTS:
     void init()
     {
         m_tokenRequests.clear();
+        m_queries.clear();
     }
 
     void retriesOnceWithRefreshedToken()
@@ -115,20 +127,85 @@ private Q_SLOTS:
         QCOMPARE(m_tokenRequests, (QStringList{u"current"_s, u"refresh"_s}));
     }
 
-    void userLabelsSkipsSystemLabelsAndSorts()
+    void labelsReturnsEveryLabel()
     {
         auto c = client();
-        const auto labels = QCoro::waitFor(c.userLabels());
+        const auto labels = QCoro::waitFor(c.labels());
         QVERIFY(labels.has_value());
         QCOMPARE(labels->size(), 2);
-        QCOMPARE(labels->at(0).name, u"Bills"_s);
-        QCOMPARE(labels->at(1).id, u"Label_2"_s);
+        QCOMPARE(labels->at(0)[u"type"_s].toString(), u"system"_s);
+        QCOMPARE(labels->at(1)[u"name"_s].toString(), u"Bills"_s);
+    }
+
+    void threadsFollowsPageTokens()
+    {
+        auto c = client();
+        const auto first = QCoro::waitFor(c.threads(u"INBOX"_s, {}, 2));
+        QVERIFY(first.has_value());
+        QCOMPARE(first->threadIds, (QStringList{u"18c0ffee0000a001"_s, u"18c0ffee0000a000"_s}));
+        QCOMPARE(first->nextPageToken, u"page-2"_s);
+        QCOMPARE(m_queries.at(0).queryItemValue(u"labelIds"_s), u"INBOX"_s);
+        QCOMPARE(m_queries.at(0).queryItemValue(u"maxResults"_s), u"2"_s);
+        QVERIFY(!m_queries.at(0).hasQueryItem(u"pageToken"_s));
+
+        const auto second = QCoro::waitFor(c.threads(u"INBOX"_s, first->nextPageToken, 2));
+        QVERIFY(second.has_value());
+        QCOMPARE(second->threadIds, QStringList{u"18c0ffee00009fff"_s});
+        QVERIFY(second->nextPageToken.isEmpty());
+    }
+
+    void threadAsksForMetadataOnly()
+    {
+        auto c = client();
+        const auto thread = QCoro::waitFor(c.thread(u"18c0ffee0000a001"_s));
+        QVERIFY(thread.has_value());
+        QCOMPARE(*thread, gmailFixture(u"thread.json"_s));
+        QCOMPARE(m_queries.at(0).queryItemValue(u"format"_s), u"metadata"_s);
+        const QStringList headers = m_queries.at(0).allQueryItemValues(u"metadataHeaders"_s);
+        for (const auto &name : {u"From"_s, u"To"_s, u"Subject"_s, u"Message-ID"_s, u"References"_s}) {
+            QVERIFY2(headers.contains(name), qPrintable(name));
+        }
+    }
+
+    void missingThreadIsNotFound()
+    {
+        auto c = client();
+        const auto thread = QCoro::waitFor(c.thread(u"deleted"_s));
+        QVERIFY(!thread.has_value());
+        QCOMPARE(thread.error().kind, Gmail::Error::Kind::NotFound);
+    }
+
+    void historyFlattensRecords()
+    {
+        auto c = client();
+        const auto page = QCoro::waitFor(c.history(u"98760"_s, {}));
+        QVERIFY(page.has_value());
+        QCOMPARE(m_queries.at(0).queryItemValue(u"startHistoryId"_s), u"98760"_s);
+        QCOMPARE(page->historyId, u"98763"_s);
+        QVERIFY(page->nextPageToken.isEmpty());
+
+        QCOMPARE(page->messagesAdded.size(), 1);
+        QCOMPARE(page->messagesAdded.at(0).id, u"18c0ffee0000a003"_s);
+        QCOMPARE(page->messagesAdded.at(0).labelIds, (QStringList{u"INBOX"_s, u"UNREAD"_s}));
+        // Label changes carry the labels that changed, not the message's full set.
+        QCOMPARE(page->labelsRemoved.at(0).labelIds, QStringList{u"INBOX"_s});
+        QCOMPARE(page->labelsAdded.at(0).labelIds, QStringList{u"STARRED"_s});
+        QCOMPARE(page->labelsAdded.at(0).threadId, u"18c0ffee0000a001"_s);
+        QCOMPARE(page->messagesDeleted.at(0).id, u"18c0ffee00009fff"_s);
+    }
+
+    void expiredHistoryIdIsNotFound()
+    {
+        auto c = client();
+        const auto page = QCoro::waitFor(c.history(u"1"_s, {}));
+        QVERIFY(!page.has_value());
+        QCOMPARE(page.error().kind, Gmail::Error::Kind::NotFound);
     }
 
     void apiErrorCarriesGoogleMessage()
     {
         auto c = client();
-        const auto result = QCoro::waitFor(c.get(u"threads"_s));
+        const auto result = QCoro::waitFor(c.get(u"drafts"_s));
         QVERIFY(!result.has_value());
         QCOMPARE(result.error().kind, Gmail::Error::Kind::Api);
         QCOMPARE(result.error().message, u"Quota exceeded for quota metric"_s);
