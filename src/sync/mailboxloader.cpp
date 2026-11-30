@@ -42,9 +42,9 @@ QCoro::Task<Gmail::Result<QList<T>>> fetchAll(QStringList ids, Fetch fetch)
 
 }
 
-QCoro::Task<Gmail::Result<QList<Mail::Thread>>> newestThreads(Gmail::Client client, QStringList labelIds, int count, QSet<QString> loaded)
+QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringList labelIds, QString pageToken, int count, QSet<QString> loaded)
 {
-    const Gmail::Result<Gmail::ThreadPage> page = co_await client.threads(labelIds, {}, count);
+    const Gmail::Result<Gmail::ThreadPage> page = co_await client.threads(labelIds, pageToken, count);
     if (!page) {
         co_return std::unexpected(page.error());
     }
@@ -58,11 +58,11 @@ QCoro::Task<Gmail::Result<QList<Mail::Thread>>> newestThreads(Gmail::Client clie
     if (!json) {
         co_return std::unexpected(json.error());
     }
-    QList<Mail::Thread> threads;
+    ThreadPage result{.threads = {}, .nextPageToken = page->nextPageToken};
     for (const QJsonObject &thread : *json) {
-        threads.append(Gmail::parseThread(thread));
+        result.threads.append(Gmail::parseThread(thread));
     }
-    co_return threads;
+    co_return result;
 }
 
 QCoro::Task<Gmail::Result<QHash<QString, Mail::LabelCounts>>> labelCounts(Gmail::Client client, QStringList labelIds)

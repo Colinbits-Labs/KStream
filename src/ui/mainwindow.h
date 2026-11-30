@@ -89,9 +89,20 @@ private:
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
     QCoro::Task<> openAccount(Gmail::Profile profile);
-    /// Fetches the newest page of the mailbox with @p labelIds into the model;
-    /// unless @p reload, threads that are already loaded are not fetched again.
-    QCoro::Task<> loadMailbox(QStringList labelIds, QString title, bool reload);
+    enum class Load {
+        /// The newest page, skipping threads that are already loaded.
+        Newest,
+        /// The newest page in full, and paging starts over.
+        Reload,
+        /// The page after the last one loaded.
+        More,
+    };
+    /// Fetches a page of the mailbox with @p labelIds into the model.
+    QCoro::Task<> loadMailbox(QStringList labelIds, QString title, Load load);
+    /// Lets the list ask for the next page when the current mailbox has one
+    /// that is not already loading.
+    void updatePaging();
+    [[nodiscard]] bool isLoadingCurrentMailbox() const;
     QCoro::Task<> loadCounts();
     /// Reloads the current mailbox and every count from Gmail.
     void refresh();
@@ -123,6 +134,9 @@ private:
     /// When the last activity finished; invalid until something has loaded.
     QDateTime m_lastUpdated;
     QString m_mailboxTitle;
+    /// Where each mailbox's next page starts, by its label ids; empty once
+    /// Gmail has no more, missing until its first page has loaded.
+    QHash<QStringList, QString> m_pageTokens;
 };
 
 }

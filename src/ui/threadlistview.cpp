@@ -27,6 +27,37 @@ void ThreadListView::setPlaceholderText(const QString &text)
     viewport()->update();
 }
 
+void ThreadListView::fetchMoreIfNearEnd()
+{
+    if (model() == nullptr || !model()->canFetchMore(rootIndex())) {
+        return;
+    }
+    const QModelIndex first = indexAt(viewport()->rect().topLeft());
+    const QModelIndex last = indexAt(viewport()->rect().bottomLeft());
+    // No row at the bottom edge means the rows end on screen.
+    if (!last.isValid()) {
+        model()->fetchMore(rootIndex());
+        return;
+    }
+    const int onScreen = last.row() - first.row() + 1;
+    const int below = model()->rowCount(rootIndex()) - 1 - last.row();
+    if (below < onScreen) {
+        model()->fetchMore(rootIndex());
+    }
+}
+
+void ThreadListView::verticalScrollbarValueChanged(int value)
+{
+    QListView::verticalScrollbarValueChanged(value);
+    fetchMoreIfNearEnd();
+}
+
+void ThreadListView::updateGeometries()
+{
+    QListView::updateGeometries();
+    fetchMoreIfNearEnd();
+}
+
 void ThreadListView::paintEvent(QPaintEvent *event)
 {
     QListView::paintEvent(event);

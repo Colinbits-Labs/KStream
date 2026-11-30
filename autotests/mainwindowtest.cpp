@@ -16,6 +16,7 @@
 
 #include <QLineEdit>
 #include <QMenu>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
 
@@ -144,6 +145,33 @@ private Q_SLOTS:
         search->setText(u"zzzz"_s);
         QCOMPARE(m_window->threadList()->model()->rowCount(), 0);
         QCOMPARE(m_window->threadList()->placeholderText(), u"No conversations match “zzzz”"_s);
+    }
+
+    void listFetchesMoreAScreenBeforeTheEnd()
+    {
+        Ui::ThreadListModel threads;
+        threads.setThreads(Demo::generate(60, QDateTime::currentDateTime()).threads);
+        Ui::ThreadFilterModel filter(&threads);
+        const int rows = filter.rowCount();
+        QVERIFY(rows > 40);
+        Ui::ThreadListView view;
+        view.setModel(&filter);
+        view.setUniformItemSizes(true);
+        view.resize(300, view.sizeHintForRow(0) * 10);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QSignalSpy requested(&filter, &Ui::ThreadFilterModel::moreRequested);
+        filter.setCanFetchMore(true);
+
+        view.scrollTo(filter.index(rows / 2, 0), QAbstractItemView::PositionAtBottom);
+        QCOMPARE(requested.count(), 0);
+        view.scrollTo(filter.index(rows - 4, 0), QAbstractItemView::PositionAtBottom);
+        QVERIFY(requested.count() > 0);
+    }
+
+    void demoNeverPages()
+    {
+        QVERIFY(!m_window->threadList()->model()->canFetchMore({}));
     }
 
     void activityFooterIsHiddenInDemo()

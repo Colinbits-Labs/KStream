@@ -205,6 +205,23 @@ QString ThreadFilterModel::threadId(const QModelIndex &proxyIndex) const
     return proxyIndex.data(ThreadListModel::ThreadIdRole).toString();
 }
 
+void ThreadFilterModel::setCanFetchMore(bool canFetchMore)
+{
+    m_canFetchMore = canFetchMore;
+}
+
+bool ThreadFilterModel::canFetchMore(const QModelIndex &parent) const
+{
+    return !parent.isValid() && m_canFetchMore;
+}
+
+void ThreadFilterModel::fetchMore(const QModelIndex &parent)
+{
+    if (canFetchMore(parent)) {
+        Q_EMIT moreRequested();
+    }
+}
+
 bool ThreadFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex & /*sourceParent*/) const
 {
     const Mail::Thread &t = m_threads->thread(sourceRow);

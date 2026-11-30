@@ -36,21 +36,32 @@ private Q_SLOTS:
         m_gmail.clear();
     }
 
-    void newestThreadsKeepsGmailsOrder()
+    void firstPageKeepsGmailsOrder()
     {
-        const auto threads = QCoro::waitFor(Sync::newestThreads(m_gmail.client(), {u"INBOX"_s}, 25, {}));
-        QVERIFY(threads.has_value());
-        QCOMPARE(ids(*threads), (QStringList{u"18c0ffee0000a001"_s, u"18c0ffee0000a000"_s}));
+        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, 25, {}));
+        QVERIFY(page.has_value());
+        QCOMPARE(ids(page->threads), (QStringList{u"18c0ffee0000a001"_s, u"18c0ffee0000a000"_s}));
+        QCOMPARE(page->nextPageToken, u"page-2"_s);
         QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"labelIds"_s), u"INBOX"_s);
         QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"maxResults"_s), u"25"_s);
-        QCOMPARE(threads->at(0).subject, u"Design review: sync engine"_s);
+        QVERIFY(!m_gmail.queries.at(0).hasQueryItem(u"pageToken"_s));
+        QCOMPARE(page->threads.at(0).subject, u"Design review: sync engine"_s);
     }
 
-    void newestThreadsSkipsLoadedThreads()
+    void nextPageFollowsTheToken()
     {
-        const auto threads = QCoro::waitFor(Sync::newestThreads(m_gmail.client(), {u"INBOX"_s}, 25, {u"18c0ffee0000a001"_s}));
-        QVERIFY(threads.has_value());
-        QCOMPARE(ids(*threads), QStringList{u"18c0ffee0000a000"_s});
+        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, u"page-2"_s, 25, {}));
+        QVERIFY(page.has_value());
+        QCOMPARE(ids(page->threads), QStringList{u"18c0ffee00009fff"_s});
+        QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"pageToken"_s), u"page-2"_s);
+        QVERIFY(page->nextPageToken.isEmpty());
+    }
+
+    void pageSkipsLoadedThreads()
+    {
+        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, 25, {u"18c0ffee0000a001"_s}));
+        QVERIFY(page.has_value());
+        QCOMPARE(ids(page->threads), QStringList{u"18c0ffee0000a000"_s});
         QCOMPARE(m_gmail.threadGets, QStringList{u"18c0ffee0000a000"_s});
     }
 
