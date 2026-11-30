@@ -136,6 +136,7 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 cmake --preset lint && cmake --build --preset lint   # clang-tidy on every TU
 cmake --build --preset dev --target clang-format     # format
 ./build/dev/bin/kstream --demo --screenshot /tmp/k.png   # offscreen screenshot
+cmake --install build/dev --prefix ~/.local         # once, so notifications find kstream.notifyrc
 ```
 
 Run the dev build, tests and the lint preset before calling anything done.

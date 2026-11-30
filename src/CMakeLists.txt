@@ -21,6 +21,7 @@ target_sources(kstreamcore PRIVATE
     ui/sidebar.cpp ui/sidebar.h
     ui/threaddelegate.cpp ui/threaddelegate.h
     ui/mailboxbanner.cpp ui/mailboxbanner.h
+    ui/newmailnotifier.cpp ui/newmailnotifier.h
     ui/threadlistmodel.cpp ui/threadlistmodel.h
     ui/threadlistview.cpp ui/threadlistview.h
     ui/welcomepage.cpp ui/welcomepage.h
@@ -54,7 +55,9 @@ target_link_libraries(kstreamcore PUBLIC
     KF6::CoreAddons
     KF6::I18n
     KF6::Mime
+    KF6::Notifications
     KF6::WidgetsAddons
+    KF6::WindowSystem
     KF6::XmlGui
 )
 
@@ -66,3 +69,4 @@ target_link_libraries(kstream PRIVATE
 )
 
 install(TARGETS kstream ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES kstream.notifyrc DESTINATION ${KDE_INSTALL_KNOTIFYRCDIR})
