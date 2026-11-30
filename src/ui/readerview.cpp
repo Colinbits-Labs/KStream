@@ -112,9 +112,8 @@ private:
 
 }
 
-ReaderView::ReaderView(QHash<QString, QString> labelNames, QWidget *parent)
+ReaderView::ReaderView(QWidget *parent)
     : QWidget(parent)
-    , m_labelNames(std::move(labelNames))
     , m_stack(new QStackedLayout(this))
     , m_placeholder(new QWidget(this))
     , m_conversation(new QWidget)
@@ -165,6 +164,11 @@ ReaderView::ReaderView(QHash<QString, QString> labelNames, QWidget *parent)
     layout->addLayout(m_messages);
     layout->addStretch();
     m_stack->addWidget(scroll);
+}
+
+void ReaderView::setLabelNames(QHash<QString, QString> labelNames)
+{
+    m_labelNames = std::move(labelNames);
 }
 
 void ReaderView::setThread(const Mail::Thread &thread)

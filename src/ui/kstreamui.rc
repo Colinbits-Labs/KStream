@@ -4,13 +4,15 @@
     SPDX-FileCopyrightText: 2026 Colin Wood
     SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<gui name="kstream" version="1"
+<gui name="kstream" version="2"
      xmlns="http://www.kde.org/standards/kxmlgui/1.0"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0 http://www.kde.org/standards/kxmlgui/1.0/kxmlgui.xsd">
   <MenuBar>
     <Menu name="file">
       <Action name="compose"/>
+      <Separator/>
+      <Action name="sign_out"/>
     </Menu>
     <Menu name="edit">
       <Action name="focus_search"/>

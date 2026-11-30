@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: 2026 Colin Wood
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <QString>
+
+#include <expected>
+
+namespace KStream::Gmail
+{
+
+struct Error {
+    enum class Kind {
+        /// No usable OAuth client id/secret; a build or developer setup problem.
+        Configuration,
+        /// The user closed the browser, denied consent or let sign-in time out.
+        Cancelled,
+        /// Google rejected the stored credentials; the user must sign in again.
+        Auth,
+        Network,
+        /// The Gmail API answered with an error (quota, permissions, bad request).
+        Api,
+        /// The system keyring was unavailable or refused access.
+        Keyring,
+    };
+
+    Kind kind;
+    /// Already user-presentable (translated where it comes from KStream).
+    QString message;
+};
+
+template<typename T>
+using Result = std::expected<T, Error>;
+
+}

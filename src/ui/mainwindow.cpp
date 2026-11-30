@@ -3,16 +3,19 @@
 
 #include "mainwindow.h"
 
+#include "gmail/account.h"
 #include "mail/labels.h"
 #include "readerview.h"
 #include "sidebar.h"
 #include "threaddelegate.h"
 #include "threadlistmodel.h"
+#include "welcomepage.h"
 
 #include <KActionCollection>
 #include <KConfigGroup>
 #include <KHamburgerMenu>
 #include <KLocalizedString>
+#include <KMessageWidget>
 #include <KSharedConfig>
 #include <KStandardAction>
 #include <KToggleAction>
@@ -23,6 +26,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QSplitter>
+#include <QStackedWidget>
+#include <QVBoxLayout>
 #include <QWidgetAction>
 
 #include <algorithm>
@@ -47,18 +52,21 @@ QHash<QString, QString> readerLabelNames(const QList<Mail::Label> &labels)
 
 }
 
-MainWindow::MainWindow(Demo::Mailbox mailbox, QWidget *parent)
+MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     : KXmlGuiWindow(parent)
+    , m_account(account)
     , m_threads(new ThreadListModel(this))
     , m_filter(new ThreadFilterModel(m_threads, this))
-    , m_sidebar(new Sidebar(mailbox.account, mailbox.labels, m_threads, this))
+    , m_pages(new QStackedWidget(this))
+    , m_welcome(new WelcomePage(m_pages))
+    , m_mailbox(new QWidget(m_pages))
+    , m_banner(new KMessageWidget(m_mailbox))
+    , m_sidebar(new Sidebar(m_threads, this))
     , m_list(new QListView(this))
-    , m_reader(new ReaderView(readerLabelNames(mailbox.labels), this))
+    , m_reader(new ReaderView(this))
     , m_splitter(new QSplitter(this))
     , m_search(new QLineEdit(this))
 {
-    m_threads->setThreads(std::move(mailbox.threads));
-
     m_list->setModel(m_filter);
     m_list->setItemDelegate(new ThreadDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -73,7 +81,18 @@ MainWindow::MainWindow(Demo::Mailbox mailbox, QWidget *parent)
     m_splitter->addWidget(m_reader);
     m_splitter->setChildrenCollapsible(false);
     m_splitter->setStretchFactor(2, 1);
-    setCentralWidget(m_splitter);
+
+    m_banner->setWordWrap(true);
+    m_banner->setPosition(KMessageWidget::Header);
+    m_banner->hide();
+    auto *mailboxLayout = new QVBoxLayout(m_mailbox);
+    mailboxLayout->setContentsMargins(0, 0, 0, 0);
+    mailboxLayout->setSpacing(0);
+    mailboxLayout->addWidget(m_banner);
+    mailboxLayout->addWidget(m_splitter);
+    m_pages->addWidget(m_welcome);
+    m_pages->addWidget(m_mailbox);
+    setCentralWidget(m_pages);
 
     m_search->setPlaceholderText(i18nc("@info:placeholder", "Search"));
     m_search->setClearButtonEnabled(true);
@@ -117,9 +136,98 @@ MainWindow::MainWindow(Demo::Mailbox mailbox, QWidget *parent)
     });
     connect(m_search, &QLineEdit::textChanged, m_filter, &ThreadFilterModel::setSearchText);
     connect(m_search, &QLineEdit::returnPressed, m_list, qOverload<>(&QWidget::setFocus));
+    connect(m_welcome, &WelcomePage::signInRequested, this, [this] {
+        QCoro::connect(signIn(), this, [] { });
+    });
+    connect(m_welcome, &WelcomePage::cancelRequested, this, [this] {
+        if (m_account) {
+            m_account->cancelSignIn();
+        }
+    });
+}
 
+void MainWindow::start()
+{
+    if (!m_account || !m_account->hasSavedSession()) {
+        showWelcome();
+        return;
+    }
+    QCoro::connect(restoreSession(), this, [] { });
+}
+
+void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &labels, QList<Mail::Thread> threads)
+{
+    m_threads->setThreads(std::move(threads));
+    m_reader->setLabelNames(readerLabelNames(labels));
+    m_reader->clear();
+    m_sidebar->setAccount(account, labels);
+    m_pages->setCurrentWidget(m_mailbox);
     m_sidebar->select(Sidebar::Mailbox::Inbox);
     m_list->setFocus();
+    updateActions();
+}
+
+void MainWindow::showWelcome(const QString &error)
+{
+    m_banner->hide();
+    m_pages->setCurrentWidget(m_welcome);
+    setCaption(i18nc("@title:window", "Welcome"));
+    if (error.isEmpty()) {
+        m_welcome->reset();
+    } else {
+        m_welcome->setError(error);
+    }
+    updateActions();
+}
+
+QCoro::Task<> MainWindow::signIn()
+{
+    m_welcome->setBusy(i18nc("@info:status", "Continue in your web browser…"));
+    const Gmail::Result<Gmail::Profile> profile = co_await m_account->signIn();
+    if (!profile) {
+        // An empty message is the user's own Cancel; anything else is worth showing.
+        showWelcome(profile.error().message);
+        co_return;
+    }
+    co_await openAccount(*profile);
+}
+
+QCoro::Task<> MainWindow::restoreSession()
+{
+    showWelcome();
+    m_welcome->setBusy(i18nc("@info:status", "Signing in as %1…", m_account->email()));
+    const Gmail::Result<Gmail::Profile> profile = co_await m_account->restore();
+    if (!profile) {
+        showWelcome(profile.error().message);
+        co_return;
+    }
+    co_await openAccount(*profile);
+}
+
+QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
+{
+    const Gmail::Result<QList<Mail::Label>> labels = co_await m_account->client().userLabels();
+    showMailbox(profile.emailAddress, labels.value_or(QList<Mail::Label>{}), {});
+    if (!labels) {
+        m_banner->setMessageType(KMessageWidget::Warning);
+        m_banner->setText(i18nc("@info", "Could not load your labels: %1", labels.error().message));
+    } else {
+        // Until sync lands (milestone 2), say plainly why the list is empty.
+        m_banner->setMessageType(KMessageWidget::Information);
+        m_banner->setText(i18ncp("@info",
+                                 "Signed in as %2. Your mailbox has %1 conversation; downloading mail is not implemented yet.",
+                                 "Signed in as %2. Your mailbox has %1 conversations; downloading mail is not implemented yet.",
+                                 profile.threadsTotal,
+                                 profile.emailAddress));
+    }
+    m_banner->animatedShow();
+}
+
+QCoro::Task<> MainWindow::signOut()
+{
+    co_await m_account->signOut();
+    showMailbox({}, {}, {});
+    showWelcome();
 }
 
 QListView *MainWindow::threadList() const
@@ -240,6 +348,10 @@ void MainWindow::setupActions()
 
     KStandardAction::selectAll(m_list, &QAbstractItemView::selectAll, ac);
     KStandardAction::quit(this, &QWidget::close, ac);
+    m_signOut = add(u"sign_out"_s, i18nc("@action", "Sign Out"), u"system-log-out"_s, {});
+    connect(m_signOut, &QAction::triggered, this, [this] {
+        QCoro::connect(signOut(), this, [] { });
+    });
 
     auto *showSidebar = new KToggleAction(QIcon::fromTheme(u"view-sidetree"_s), i18nc("@action", "Show Sidebar"), this);
     showSidebar->setChecked(true);
@@ -262,6 +374,7 @@ void MainWindow::setupActions()
 
 void MainWindow::updateActions()
 {
+    m_signOut->setEnabled(m_account && m_account->hasSavedSession() && m_pages->currentWidget() == m_mailbox);
     const QStringList ids = selectedThreadIds();
     for (QAction *action : std::as_const(m_selectionActions)) {
         action->setEnabled(!ids.isEmpty());

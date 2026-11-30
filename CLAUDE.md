@@ -26,9 +26,9 @@ in commit bodies, and prefer the boring, idiomatic KDE way over clever code.
 
 ```
 src/mail/    Gmail domain types: Thread, Message, Label ids. No Qt Widgets.
-src/demo/    Deterministic demo mailbox (--demo, screenshots, tests).
+src/demo/    Deterministic demo mailbox (`--demo`, screenshots, tests).
+src/gmail/   Account (OAuth sign-in, keyring), REST Client, client credentials.
 src/ui/      Main window, models, delegates, reader, kstreamui.rc.
-src/gmail/   (M2) REST client + OAuth.
 src/sync/    (M2) history.list incremental sync, quota/backoff.
 src/store/   (M2) SQLite cache + migrations.
 src/mime/    (M3) KMime/mimetreeparser glue.
@@ -53,7 +53,12 @@ tests link the real code.
   `std::unique_ptr`. No `new` without a parent; destroy QObjects with
   `deleteLater()`/`qDeleteAll()`, never a bare `delete`.
 - Errors: `std::expected<T, Error>`; no exceptions across Qt code.
-- Async (M2+): QCoro coroutines (`co_await reply`), not nested lambdas.
+- Async: QCoro coroutines (`co_await reply`), not nested lambdas. Coroutine
+  parameters are taken **by value** (a reference can dangle across
+  `co_await`), and a callback that starts a coroutine is a plain lambda
+  forwarding to a member coroutine, never a capturing coroutine lambda.
+  Fire-and-forget from a slot with `QCoro::connect(task(), this, [] {})`.
+  Exceptions are compiled in only because QCoro's promises need them.
 - Strings: KDE compiler settings forbid implicit `const char*` → QString. Use
   `using namespace Qt::StringLiterals;` and `u"..."_s`, `i18n()` for UI text.
 - Use `Q_SIGNALS`/`Q_SLOTS`/`Q_EMIT` (QT_NO_KEYWORDS), `std::ranges`, `auto`
@@ -75,6 +80,16 @@ tests link the real code.
 - The repo is public: demo data and tests use fictional names and
   `.example` domains, never real companies or people.
 
+## Google OAuth client
+
+Sign-in uses a Google Cloud "Desktop app" OAuth client (loopback redirect +
+PKCE, scope `gmail.modify`). Its id/secret are compiled in from the
+`KSTREAM_GOOGLE_CLIENT_ID`/`_SECRET` CMake options; developer builds read
+`CLIENT_ID=`/`CLIENT_SECRET=` from an untracked `.env` in the repo root. A
+console-downloaded JSON at `~/.config/kstream/google-client.json` (or
+`$KSTREAM_GOOGLE_CLIENT_FILE`) overrides both at runtime. Never commit any of
+them: Google revokes secrets it finds in public repositories.
+
 ## Commands
 
 ```sh
@@ -83,7 +98,7 @@ ctest --preset dev                                   # tests (offscreen)
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 cmake --preset lint && cmake --build --preset lint   # clang-tidy on every TU
 cmake --build --preset dev --target clang-format     # format
-./build/dev/bin/kstream --screenshot /tmp/k.png      # offscreen screenshot
+./build/dev/bin/kstream --demo --screenshot /tmp/k.png   # offscreen screenshot
 ```
 
 Run the dev build, tests and the lint preset before calling anything done.
@@ -105,7 +120,7 @@ Visual changes need a screenshot under Breeze Light and Breeze Dark (point
 ## Milestones
 
 1. Skeleton: three-pane window, menus, toolbar, context menus, shortcuts, demo data.
-2. Google sign-in, initial + incremental sync, SQLite cache.
+2. Google sign-in (done), initial + incremental sync, SQLite cache.
 3. Secure HTML reader (WebEngine, custom scheme, CSP, proxied images), attachments.
 4. Actions: archive/label/star/read/snooze/undo against the API.
 5. Compose, reply, forward, drafts.

@@ -25,7 +25,10 @@ class ReaderView : public QWidget
     Q_OBJECT
 
 public:
-    explicit ReaderView(QHash<QString, QString> labelNames, QWidget *parent = nullptr);
+    explicit ReaderView(QWidget *parent = nullptr);
+
+    /// Display names for the labels worth showing above a conversation.
+    void setLabelNames(QHash<QString, QString> labelNames);
 
     void setThread(const Mail::Thread &thread);
     /// Refreshes the label line without rebuilding (and re-collapsing) the messages.

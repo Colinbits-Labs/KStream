@@ -84,7 +84,7 @@ QStandardItem *makeHeader(const QString &title)
 
 }
 
-Sidebar::Sidebar(const QString &account, const QList<Mail::Label> &labels, ThreadListModel *threads, QWidget *parent)
+Sidebar::Sidebar(ThreadListModel *threads, QWidget *parent)
     : QTreeView(parent)
     , m_model(new QStandardItemModel(this))
     , m_threads(threads)
@@ -101,6 +101,21 @@ Sidebar::Sidebar(const QString &account, const QList<Mail::Label> &labels, Threa
     // The Window role matches the sidebars of System Settings and Dolphin's Places panel.
     setBackgroundRole(QPalette::Window);
     viewport()->setBackgroundRole(QPalette::Window);
+
+    connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
+        if (!current.isValid() || current.data(HeaderRole).toBool()) {
+            return;
+        }
+        Q_EMIT mailboxSelected({current.data(QueryRole).toStringList()}, current.data(Qt::DisplayRole).toString());
+    });
+    connect(threads, &QAbstractItemModel::dataChanged, this, &Sidebar::refreshCounts);
+    connect(threads, &QAbstractItemModel::modelReset, this, &Sidebar::refreshCounts);
+}
+
+void Sidebar::setAccount(const QString &account, const QList<Mail::Label> &labels)
+{
+    m_model->clear();
+    m_mailboxes.clear();
 
     auto *accountHeader = makeHeader(account);
     m_model->appendRow(accountHeader);
@@ -120,24 +135,17 @@ Sidebar::Sidebar(const QString &account, const QList<Mail::Label> &labels, Threa
     m_mailboxes.insert(Mailbox::Spam, addMailbox(accountHeader, i18nc("@item mailbox", "Spam"), u"mail-mark-junk"_s, {L::Spam}));
     m_mailboxes.insert(Mailbox::Trash, addMailbox(accountHeader, i18nc("@item mailbox", "Trash"), u"user-trash"_s, {L::Trash}));
 
-    auto *labelsHeader = makeHeader(i18nc("@title sidebar section", "Labels"));
-    m_model->appendRow(labelsHeader);
-    for (const auto &label : labels) {
-        addMailbox(labelsHeader, label.name, u"tag"_s, {label.id});
+    if (!labels.isEmpty()) {
+        auto *labelsHeader = makeHeader(i18nc("@title sidebar section", "Labels"));
+        m_model->appendRow(labelsHeader);
+        for (const auto &label : labels) {
+            addMailbox(labelsHeader, label.name, u"tag"_s, {label.id});
+        }
     }
 
     expandAll();
     // Categories start collapsed, like Mimestream's inbox disclosure.
     collapse(inbox->index());
-
-    connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
-        if (!current.isValid() || current.data(HeaderRole).toBool()) {
-            return;
-        }
-        Q_EMIT mailboxSelected({current.data(QueryRole).toStringList()}, current.data(Qt::DisplayRole).toString());
-    });
-    connect(threads, &QAbstractItemModel::dataChanged, this, &Sidebar::refreshCounts);
-    connect(threads, &QAbstractItemModel::modelReset, this, &Sidebar::refreshCounts);
     refreshCounts();
 }
 

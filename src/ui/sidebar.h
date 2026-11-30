@@ -35,7 +35,10 @@ public:
     };
     Q_ENUM(Mailbox)
 
-    Sidebar(const QString &account, const QList<Mail::Label> &labels, ThreadListModel *threads, QWidget *parent = nullptr);
+    explicit Sidebar(ThreadListModel *threads, QWidget *parent = nullptr);
+
+    /// Rebuilds the tree for @p account: fixed mailboxes, then @p labels.
+    void setAccount(const QString &account, const QList<Mail::Label> &labels);
 
     void select(Mailbox mailbox);
 

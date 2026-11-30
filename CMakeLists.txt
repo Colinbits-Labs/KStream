@@ -30,7 +30,10 @@ ecm_setup_version(${PROJECT_VERSION}
     VERSION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/src/kstream_version.h"
 )
 
-find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Test)
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Network NetworkAuth Test HttpServer)
+find_package(Qt6Keychain 0.14 REQUIRED)
+find_package(QCoro6 0.10 REQUIRED COMPONENTS Core Network)
+qcoro_enable_coroutines()
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     ConfigWidgets
     CoreAddons
@@ -40,6 +43,26 @@ find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     WidgetsAddons
     XmlGui
 )
+
+# OAuth client baked into release builds. Google treats a desktop app's client
+# secret as non-confidential, but it scans public repositories and revokes any
+# secret it finds, so it is passed in at build time and never committed.
+set(KSTREAM_GOOGLE_CLIENT_ID "" CACHE STRING "Google OAuth desktop client id")
+set(KSTREAM_GOOGLE_CLIENT_SECRET "" CACHE STRING "Google OAuth desktop client secret")
+# Developer builds read CLIENT_ID/CLIENT_SECRET from an untracked .env instead.
+if(EXISTS "${CMAKE_SOURCE_DIR}/.env")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/.env")
+    file(STRINGS "${CMAKE_SOURCE_DIR}/.env" _env_lines REGEX "^[A-Z_]+=")
+    foreach(_line IN LISTS _env_lines)
+        if(_line MATCHES "^(KSTREAM_GOOGLE_)?CLIENT_(ID|SECRET)=\"?([^\"]*)\"?$")
+            set(KSTREAM_GOOGLE_CLIENT_${CMAKE_MATCH_2} "${CMAKE_MATCH_3}")
+        endif()
+    endforeach()
+endif()
+
+# QCoro's coroutine promises need exception support compiled in; KStream code
+# itself still reports errors through std::expected.
+kde_enable_exceptions()
 
 add_subdirectory(src)
 

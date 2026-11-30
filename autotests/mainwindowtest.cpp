@@ -53,13 +53,23 @@ private Q_SLOTS:
 
     void init()
     {
-        m_window = std::make_unique<Ui::MainWindow>(Demo::generate(120, QDateTime::currentDateTime()));
+        m_window = std::make_unique<Ui::MainWindow>(nullptr);
+        auto mailbox = Demo::generate(120, QDateTime::currentDateTime());
+        m_window->showMailbox(mailbox.account, mailbox.labels, std::move(mailbox.threads));
         m_window->show();
     }
 
     void cleanup()
     {
         m_window.reset();
+    }
+
+    void showsWelcomeWithoutAccount()
+    {
+        Ui::MainWindow window(nullptr);
+        window.start();
+        QVERIFY(window.windowTitle().contains(u"Welcome"_s));
+        QVERIFY(!window.actionCollection()->action(u"sign_out"_s)->isEnabled());
     }
 
     void defaultsToGmailShortcuts()

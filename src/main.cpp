@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "demo/demomailbox.h"
+#include "gmail/account.h"
 #include "kstream_version.h"
 #include "ui/mainwindow.h"
 
@@ -42,6 +43,8 @@ int main(int argc, char *argv[])
     QCommandLineParser parser;
     const QCommandLineOption screenshot(u"screenshot"_s, i18nc("@info:shell", "Render the window to <file> and exit."), u"file"_s);
     parser.addOption(screenshot);
+    const QCommandLineOption demo(u"demo"_s, i18nc("@info:shell", "Show a built-in demo mailbox instead of signing in."));
+    parser.addOption(demo);
     about.setupCommandLine(&parser);
     parser.process(app);
     about.processCommandLine(&parser);
@@ -52,9 +55,15 @@ int main(int argc, char *argv[])
         QApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
     }
 
-    // Milestone 1 has no Gmail account yet: the window always shows the demo mailbox.
-    auto *window = new KStream::Ui::MainWindow(KStream::Demo::generate(300, QDateTime::currentDateTime()));
+    KStream::Gmail::Account account;
+    auto *window = new KStream::Ui::MainWindow(parser.isSet(demo) ? nullptr : &account);
     window->setAttribute(Qt::WA_DeleteOnClose);
+    if (parser.isSet(demo)) {
+        auto mailbox = KStream::Demo::generate(300, QDateTime::currentDateTime());
+        window->showMailbox(mailbox.account, mailbox.labels, std::move(mailbox.threads));
+    } else {
+        window->start();
+    }
     window->show();
 
     if (parser.isSet(screenshot)) {

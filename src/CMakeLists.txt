@@ -8,12 +8,19 @@ target_sources(kstreamcore PRIVATE
     mail/mailboxquery.cpp mail/mailboxquery.h
     mail/thread.cpp mail/thread.h
     demo/demomailbox.cpp demo/demomailbox.h
+    gmail/account.cpp gmail/account.h
+    gmail/client.cpp gmail/client.h
+    gmail/clientcredentials.cpp gmail/clientcredentials.h
+    gmail/error.h
     ui/mainwindow.cpp ui/mainwindow.h
     ui/readerview.cpp ui/readerview.h
     ui/sidebar.cpp ui/sidebar.h
     ui/threaddelegate.cpp ui/threaddelegate.h
     ui/threadlistmodel.cpp ui/threadlistmodel.h
+    ui/welcomepage.cpp ui/welcomepage.h
 )
+
+configure_file(gmail/googleclient.h.in ${CMAKE_CURRENT_BINARY_DIR}/googleclient.h @ONLY)
 
 # KXmlGuiWindow looks the .rc file up in resources under /kxmlgui5/<component>/.
 qt_add_resources(kstreamcore "kxmlgui"
@@ -32,6 +39,11 @@ target_compile_definitions(kstreamcore PUBLIC TRANSLATION_DOMAIN="kstream")
 
 target_link_libraries(kstreamcore PUBLIC
     Qt6::Widgets
+    Qt6::Network
+    Qt6::NetworkAuth
+    QCoro6::Core
+    QCoro6::Network
+    qt6keychain
     KF6::ConfigWidgets
     KF6::CoreAddons
     KF6::I18n
