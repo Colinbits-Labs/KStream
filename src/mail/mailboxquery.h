@@ -1,0 +1,20 @@
+#pragma once
+
+#include "thread.h"
+
+#include <QStringList>
+
+namespace KStream::Mail
+{
+
+/// A sidebar destination as Gmail defines it: the labels a thread must carry.
+/// No labels means All Mail. Spam and trash only appear in their own mailboxes.
+struct MailboxQuery {
+    QStringList requiredLabels;
+
+    [[nodiscard]] bool matches(const Thread &thread) const;
+
+    bool operator==(const MailboxQuery &) const = default;
+};
+
+}

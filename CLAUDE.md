@@ -1,0 +1,102 @@
+# KStream
+
+A native KDE Gmail client that talks to the Gmail REST API (never IMAP), modelled
+on Mimestream's UI/UX. It should be indistinguishable from a first-party KDE app:
+follows the Plasma theme, icons, global menu, shortcut editor and command bar,
+like Dolphin or System Settings.
+
+The owner is a Go developer, not a C++ one: explain non-obvious C++/Qt choices
+in commit bodies, and prefer the boring, idiomatic KDE way over clever code.
+
+## Stack
+
+- C++23, CMake + Extra CMake Modules (ECM), Ninja, `CMakePresets.json`.
+- Qt 6 Widgets + KDE Frameworks 6. **Not** Kirigami/QML: Kirigami apps cannot use
+  the global menu (KDE bug 441029) and the target look is Dolphin.
+- KXmlGui for menus/toolbars (`src/ui/kstreamui.rc`, compiled into resources),
+  KStandardAction, KHamburgerMenu, KCommandBar (automatic via KXmlGuiWindow),
+  KConfig, KNotification, KStatusNotifierItem, KI18n (`i18n()` for every UI string).
+- Planned: QCoro (coroutines over QNetworkReply), QtNetworkAuth (Google OAuth),
+  QtKeychain (tokens), QtSql/SQLite (cache), KMime + mimetreeparser (MIME,
+  attachments, PGP/S-MIME), KPimTextEdit + KIdentityManagement (composer),
+  QtWebEngine (HTML reader). No Akonadi, ever: messagelib/KMail libraries that
+  pull in Akonadi are off limits.
+
+## Layout (by domain, not by technical layer)
+
+```
+src/mail/    Gmail domain types: Thread, Message, Label ids. No Qt Widgets.
+src/demo/    Deterministic demo mailbox (--demo, screenshots, tests).
+src/ui/      Main window, models, delegates, reader, kstreamui.rc.
+src/gmail/   (M2) REST client + OAuth.
+src/sync/    (M2) history.list incremental sync, quota/backoff.
+src/store/   (M2) SQLite cache + migrations.
+src/mime/    (M3) KMime/mimetreeparser glue.
+autotests/   Qt Test, one executable per unit, run by ctest.
+```
+
+Everything except `main.cpp` builds into the `kstreamcore` static library so
+tests link the real code.
+
+## Domain rules
+
+- Model Gmail faithfully: state is labels. Read/unread is the `UNREAD` label,
+  star is `STARRED`, archive removes `INBOX`, trash adds `TRASH`. Mutations go
+  through `ThreadListModel::modifyLabels(add, remove)`, mirroring
+  `threads.modify`, so the M2 API path drops in behind it.
+- "All Mail" is every thread without `SPAM`/`TRASH`; it is not a label.
+- Inbox categories are `INBOX` + `CATEGORY_*`.
+
+## Modern C++ / Qt rules
+
+- Ownership: QObjects are owned by their Qt parent; everything else by value or
+  `std::unique_ptr`. No `new` without a parent; destroy QObjects with
+  `deleteLater()`/`qDeleteAll()`, never a bare `delete`.
+- Errors: `std::expected<T, Error>`; no exceptions across Qt code.
+- Async (M2+): QCoro coroutines (`co_await reply`), not nested lambdas.
+- Strings: KDE compiler settings forbid implicit `const char*` → QString. Use
+  `using namespace Qt::StringLiterals;` and `u"..."_s`, `i18n()` for UI text.
+- Use `Q_SIGNALS`/`Q_SLOTS`/`Q_EMIT` (QT_NO_KEYWORDS), `std::ranges`, `auto`
+  where the type is obvious, `[[nodiscard]]` on pure query functions.
+- Colours, fonts and metrics come from the palette/style (`QPalette`,
+  `QStyle`, `KColorScheme`). Never hardcode colours or use stylesheets: they
+  break theme following.
+- Icons only via `QIcon::fromTheme()` with freedesktop/Breeze names.
+- Every user-visible action is a `QAction` in the `actionCollection()` and in
+  `kstreamui.rc`, so it shows up in menus, the shortcut editor and the command
+  bar. Gmail single-key shortcuts (c, e, #, j/k, s, g then i, ...) are the
+  defaults.
+- Comments explain why, never what. No emojis in logs.
+
+## Commands
+
+```sh
+cmake --preset dev && cmake --build --preset dev     # debug build
+ctest --preset dev                                   # tests (offscreen)
+cmake --preset asan && cmake --build --preset asan && ctest --preset asan
+cmake --preset lint && cmake --build --preset lint   # clang-tidy on every TU
+cmake --build --preset dev --target clang-format     # format
+./build/dev/bin/kstream --screenshot /tmp/k.png      # offscreen screenshot
+```
+
+Run the dev build, tests and the lint preset before calling anything done.
+Visual changes need a screenshot under Breeze Light and Breeze Dark (point
+`XDG_CONFIG_HOME` at a dir whose `kdeglobals` is a copy of
+`/usr/share/color-schemes/BreezeDark.colors`, with
+`QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=kde`).
+
+## Reference
+
+- Prior art: github.com/jsnjack/mailbox (Go/GTK, MIT). Its `internal/syncer`,
+  `internal/gmailapi`, `internal/store` and `internal/emailhtml` are the spec
+  for M2/M3; ported files keep its MIT copyright notice.
+- KDE HIG: https://develop.kde.org/hig/
+
+## Milestones
+
+1. Skeleton: three-pane window, menus, toolbar, context menus, shortcuts, demo data.
+2. Google sign-in, initial + incremental sync, SQLite cache.
+3. Secure HTML reader (WebEngine, custom scheme, CSP, proxied images), attachments.
+4. Actions: archive/label/star/read/snooze/undo against the API.
+5. Compose, reply, forward, drafts.
+6. Packaging: PKGBUILD, desktop file, AppStream metadata.

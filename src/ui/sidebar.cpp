@@ -1,0 +1,190 @@
+#include "sidebar.h"
+
+#include "mail/labels.h"
+#include "threadlistmodel.h"
+
+#include <KLocalizedString>
+
+#include <QHeaderView>
+#include <QPainter>
+#include <QStandardItemModel>
+#include <QStyledItemDelegate>
+
+#include <functional>
+
+using namespace Qt::StringLiterals;
+
+namespace KStream::Ui
+{
+namespace
+{
+
+namespace L = Mail::Labels;
+
+enum Role {
+    QueryRole = Qt::UserRole + 1,
+    CountRole,
+    ShowTotalRole,
+    HeaderRole,
+};
+
+class SidebarDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    [[nodiscard]] QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        const int padding = option.fontMetrics.height() / 2;
+        size.setHeight(size.height() + (index.data(HeaderRole).toBool() ? padding * 2 : padding));
+        return size;
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem opt = option;
+        if (index.data(HeaderRole).toBool()) {
+            initStyleOption(&opt, index);
+            painter->save();
+            QFont font = opt.font;
+            font.setWeight(QFont::DemiBold);
+            painter->setFont(font);
+            painter->setPen(opt.palette.color(QPalette::PlaceholderText));
+            const QRect r = opt.rect.adjusted(opt.fontMetrics.height() / 2, 0, 0, -opt.fontMetrics.height() / 4);
+            painter->drawText(r, Qt::AlignLeft | Qt::AlignBottom, opt.fontMetrics.elidedText(opt.text, Qt::ElideRight, r.width()));
+            painter->restore();
+            return;
+        }
+
+        QStyledItemDelegate::paint(painter, opt, index);
+        const int count = index.data(CountRole).toInt();
+        if (count == 0) {
+            return;
+        }
+        painter->save();
+        const bool selected = opt.state.testFlag(QStyle::State_Selected);
+        painter->setPen(opt.palette.color(selected ? QPalette::HighlightedText : QPalette::PlaceholderText));
+        const QRect r = opt.rect.adjusted(0, 0, -opt.fontMetrics.height() / 2, 0);
+        painter->drawText(r, Qt::AlignRight | Qt::AlignVCenter, QLocale().toString(count));
+        painter->restore();
+    }
+};
+
+QStandardItem *makeHeader(const QString &title)
+{
+    auto *item = new QStandardItem(title);
+    item->setData(true, HeaderRole);
+    item->setFlags(Qt::ItemIsEnabled);
+    return item;
+}
+
+}
+
+Sidebar::Sidebar(const QString &account, const QList<Mail::Label> &labels, ThreadListModel *threads, QWidget *parent)
+    : QTreeView(parent)
+    , m_model(new QStandardItemModel(this))
+    , m_threads(threads)
+{
+    setModel(m_model);
+    setItemDelegate(new SidebarDelegate(this));
+    setHeaderHidden(true);
+    setRootIsDecorated(false);
+    setFrameShape(QFrame::NoFrame);
+    setUniformRowHeights(false);
+    setEditTriggers(NoEditTriggers);
+    const int icon = style()->pixelMetric(QStyle::PM_SmallIconSize);
+    setIconSize(QSize(icon, icon));
+    // The Window role matches the sidebars of System Settings and Dolphin's Places panel.
+    setBackgroundRole(QPalette::Window);
+    viewport()->setBackgroundRole(QPalette::Window);
+
+    auto *accountHeader = makeHeader(account);
+    m_model->appendRow(accountHeader);
+    auto *inbox = addMailbox(accountHeader, i18nc("@item mailbox", "Inbox"), u"mail-folder-inbox"_s, {L::Inbox});
+    m_mailboxes.insert(Mailbox::Inbox, inbox);
+    addMailbox(inbox, i18nc("@item inbox category", "Primary"), u"im-user"_s, {L::Inbox, L::CategoryPersonal});
+    addMailbox(inbox, i18nc("@item inbox category", "Social"), u"system-users"_s, {L::Inbox, L::CategorySocial});
+    addMailbox(inbox, i18nc("@item inbox category", "Promotions"), u"tag"_s, {L::Inbox, L::CategoryPromotions});
+    addMailbox(inbox, i18nc("@item inbox category", "Updates"), u"dialog-information"_s, {L::Inbox, L::CategoryUpdates});
+    addMailbox(inbox, i18nc("@item inbox category", "Forums"), u"dialog-messages"_s, {L::Inbox, L::CategoryForums});
+    m_mailboxes.insert(Mailbox::Starred, addMailbox(accountHeader, i18nc("@item mailbox", "Starred"), u"starred"_s, {L::Starred}));
+    m_mailboxes.insert(Mailbox::Sent, addMailbox(accountHeader, i18nc("@item mailbox", "Sent"), u"mail-folder-sent"_s, {L::Sent}));
+    auto *drafts = addMailbox(accountHeader, i18nc("@item mailbox", "Drafts"), u"document-edit"_s, {L::Draft});
+    drafts->setData(true, ShowTotalRole);
+    m_mailboxes.insert(Mailbox::Drafts, drafts);
+    m_mailboxes.insert(Mailbox::AllMail, addMailbox(accountHeader, i18nc("@item mailbox", "All Mail"), u"folder-mail"_s, {}));
+    m_mailboxes.insert(Mailbox::Spam, addMailbox(accountHeader, i18nc("@item mailbox", "Spam"), u"mail-mark-junk"_s, {L::Spam}));
+    m_mailboxes.insert(Mailbox::Trash, addMailbox(accountHeader, i18nc("@item mailbox", "Trash"), u"user-trash"_s, {L::Trash}));
+
+    auto *labelsHeader = makeHeader(i18nc("@title sidebar section", "Labels"));
+    m_model->appendRow(labelsHeader);
+    for (const auto &label : labels) {
+        addMailbox(labelsHeader, label.name, u"tag"_s, {label.id});
+    }
+
+    expandAll();
+    // Categories start collapsed, like Mimestream's inbox disclosure.
+    collapse(inbox->index());
+
+    connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
+        if (!current.isValid() || current.data(HeaderRole).toBool()) {
+            return;
+        }
+        Q_EMIT mailboxSelected({current.data(QueryRole).toStringList()}, current.data(Qt::DisplayRole).toString());
+    });
+    connect(threads, &QAbstractItemModel::dataChanged, this, &Sidebar::refreshCounts);
+    connect(threads, &QAbstractItemModel::modelReset, this, &Sidebar::refreshCounts);
+    refreshCounts();
+}
+
+void Sidebar::select(Mailbox mailbox)
+{
+    setCurrentIndex(m_mailboxes.value(mailbox)->index());
+}
+
+void Sidebar::drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const
+{
+    // Only the disclosure arrow: Breeze's connecting lines look like a file
+    // tree, not a Places-style sidebar.
+    if (!model()->hasChildren(index) || index.data(HeaderRole).toBool()) {
+        return;
+    }
+    QStyleOption opt;
+    opt.initFrom(this);
+    const int size = indentation();
+    opt.rect = QRect(rect.right() - size + 1, rect.top(), size, rect.height());
+    // Arrow primitives, because Breeze's PE_IndicatorBranch adds a stub line.
+    const auto arrow = isExpanded(index) ? QStyle::PE_IndicatorArrowDown : (isRightToLeft() ? QStyle::PE_IndicatorArrowLeft : QStyle::PE_IndicatorArrowRight);
+    style()->drawPrimitive(arrow, &opt, painter, this);
+}
+
+QStandardItem *Sidebar::addMailbox(QStandardItem *parent, const QString &title, const QString &icon, const QStringList &labels)
+{
+    auto *item = new QStandardItem(QIcon::fromTheme(icon), title);
+    item->setData(labels, QueryRole);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    parent->appendRow(item);
+    return item;
+}
+
+void Sidebar::refreshCounts()
+{
+    std::function<void(QStandardItem *)> visit = [&](QStandardItem *item) {
+        if (!item->data(HeaderRole).toBool()) {
+            const Mail::MailboxQuery query{item->data(QueryRole).toStringList()};
+            const int count = item->data(ShowTotalRole).toBool() ? m_threads->count(query) : m_threads->unreadCount(query);
+            // Unread counts on All Mail/Spam/Trash are noise; Gmail hides them too.
+            const bool showsCount = !query.requiredLabels.isEmpty() && !query.requiredLabels.contains(L::Trash);
+            item->setData(showsCount ? count : 0, CountRole);
+        }
+        for (int row = 0; row < item->rowCount(); ++row) {
+            visit(item->child(row));
+        }
+    };
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        visit(m_model->item(row));
+    }
+}
+
+}

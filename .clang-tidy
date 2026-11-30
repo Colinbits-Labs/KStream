@@ -1,0 +1,33 @@
+---
+# Qt parent ownership makes `new QWidget(parent)` idiomatic, item-data roles must
+# stay plain enums, and Qt containers assert on bad indexes, so those checks (and
+# magic numbers) are off, as is the access-specifier check that misreads
+# `private Q_SLOTS:`. The rest catch real bugs.
+Checks: >
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cppcoreguidelines-*,
+  -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-type-static-cast-downcast,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -cppcoreguidelines-use-enum-class,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -modernize-use-designated-initializers,
+  performance-*,
+  -performance-enum-size,
+  readability-container-size-empty,
+  readability-make-member-function-const,
+  readability-redundant-*,
+  -readability-redundant-access-specifiers,
+  readability-simplify-boolean-expr
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/(src|autotests)/.*'
+# Generated headers (moc, kstream_version.h) live under build/.
+ExcludeHeaderFilterRegex: '.*/build/.*'
+CheckOptions:
+  - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
+    value: true

@@ -1,0 +1,190 @@
+#include "threadlistmodel.h"
+
+#include "mail/labels.h"
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+namespace KStream::Ui
+{
+
+namespace L = Mail::Labels;
+
+ThreadListModel::ThreadListModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+void ThreadListModel::setThreads(QList<Mail::Thread> threads)
+{
+    beginResetModel();
+    m_threads = std::move(threads);
+    endResetModel();
+}
+
+int ThreadListModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : static_cast<int>(m_threads.size());
+}
+
+QVariant ThreadListModel::data(const QModelIndex &index, int role) const
+{
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid)) {
+        return {};
+    }
+    const Mail::Thread &t = m_threads.at(index.row());
+    switch (role) {
+    case Qt::DisplayRole:
+    case SubjectRole:
+        return t.subject;
+    case Qt::ToolTipRole:
+        return t.snippet();
+    case ThreadIdRole:
+        return t.id;
+    case SendersRole:
+        return t.senders();
+    case SnippetRole:
+        return t.snippet();
+    case DateRole:
+        return t.lastDate();
+    case MessageCountRole:
+        return static_cast<int>(t.messages.size());
+    case UnreadRole:
+        return t.hasLabel(L::Unread);
+    case StarredRole:
+        return t.hasLabel(L::Starred);
+    case AttachmentRole:
+        return t.hasAttachment;
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> ThreadListModel::roleNames() const
+{
+    auto names = QAbstractListModel::roleNames();
+    names.insert({
+        {ThreadIdRole, "threadId"},
+        {SubjectRole, "subject"},
+        {SendersRole, "senders"},
+        {SnippetRole, "snippet"},
+        {DateRole, "date"},
+        {MessageCountRole, "messageCount"},
+        {UnreadRole, "unread"},
+        {StarredRole, "starred"},
+        {AttachmentRole, "attachment"},
+    });
+    return names;
+}
+
+const Mail::Thread &ThreadListModel::thread(int row) const
+{
+    return m_threads.at(row);
+}
+
+QModelIndex ThreadListModel::indexOf(const QString &threadId) const
+{
+    const auto it = std::ranges::find(m_threads, threadId, &Mail::Thread::id);
+    return it == m_threads.cend() ? QModelIndex() : index(static_cast<int>(std::distance(m_threads.cbegin(), it)));
+}
+
+const Mail::Thread *ThreadListModel::find(const QString &threadId) const
+{
+    const QModelIndex idx = indexOf(threadId);
+    return idx.isValid() ? &m_threads.at(idx.row()) : nullptr;
+}
+
+void ThreadListModel::modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
+{
+    for (const QString &id : threadIds) {
+        const QModelIndex idx = indexOf(id);
+        if (!idx.isValid()) {
+            continue;
+        }
+        Mail::Thread &t = m_threads[idx.row()];
+        for (const QString &label : remove) {
+            t.labelIds.remove(label);
+        }
+        for (const QString &label : add) {
+            t.labelIds.insert(label);
+        }
+        // Message flags drive which messages the reader expands, so keep them
+        // consistent with the thread-level UNREAD label.
+        if (remove.contains(L::Unread)) {
+            for (auto &message : t.messages) {
+                message.unread = false;
+            }
+        }
+        if (add.contains(L::Unread) && !t.messages.isEmpty()) {
+            t.messages.last().unread = true;
+        }
+        Q_EMIT dataChanged(idx, idx);
+    }
+}
+
+int ThreadListModel::unreadCount(const Mail::MailboxQuery &query) const
+{
+    return static_cast<int>(std::ranges::count_if(m_threads, [&](const Mail::Thread &t) {
+        return t.hasLabel(L::Unread) && query.matches(t);
+    }));
+}
+
+int ThreadListModel::count(const Mail::MailboxQuery &query) const
+{
+    return static_cast<int>(std::ranges::count_if(m_threads, [&](const Mail::Thread &t) {
+        return query.matches(t);
+    }));
+}
+
+ThreadFilterModel::ThreadFilterModel(ThreadListModel *source, QObject *parent)
+    : QSortFilterProxyModel(parent)
+    , m_threads(source)
+{
+    setSourceModel(source);
+    // Re-filter on label changes so an archived thread leaves the Inbox at once.
+    setDynamicSortFilter(true);
+}
+
+void ThreadFilterModel::setQuery(const Mail::MailboxQuery &query)
+{
+    if (query == m_query) {
+        return;
+    }
+    beginFilterChange();
+    m_query = query;
+    endFilterChange(Direction::Rows);
+}
+
+void ThreadFilterModel::setSearchText(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed == m_search) {
+        return;
+    }
+    beginFilterChange();
+    m_search = trimmed;
+    endFilterChange(Direction::Rows);
+}
+
+QString ThreadFilterModel::threadId(const QModelIndex &proxyIndex) const
+{
+    return proxyIndex.data(ThreadListModel::ThreadIdRole).toString();
+}
+
+bool ThreadFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex & /*sourceParent*/) const
+{
+    const Mail::Thread &t = m_threads->thread(sourceRow);
+    if (!m_query.matches(t)) {
+        return false;
+    }
+    if (m_search.isEmpty()) {
+        return true;
+    }
+    const auto hit = [&](const QString &text) {
+        return text.contains(m_search, Qt::CaseInsensitive);
+    };
+    return hit(t.subject) || hit(t.snippet()) || std::ranges::any_of(t.senders(), hit);
+}
+
+}

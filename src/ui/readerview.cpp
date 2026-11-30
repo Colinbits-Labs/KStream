@@ -1,0 +1,213 @@
+#include "readerview.h"
+
+#include <KLocalizedString>
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLocale>
+#include <QMouseEvent>
+#include <QScrollArea>
+#include <QStackedLayout>
+#include <QStyle>
+
+using namespace Qt::StringLiterals;
+
+namespace KStream::Ui
+{
+namespace
+{
+
+QLabel *mutedLabel(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setForegroundRole(QPalette::PlaceholderText);
+    return label;
+}
+
+QString recipients(const Mail::Message &message)
+{
+    QStringList names;
+    for (const auto &contact : message.to) {
+        names.append(contact.displayName());
+    }
+    return i18nc("@info message recipients", "to %1", names.join(u", "_s));
+}
+
+/// One message in the conversation; clicking the header toggles the body.
+class MessageCard : public QFrame
+{
+    Q_OBJECT
+
+public:
+    MessageCard(const Mail::Message &message, bool expanded, QWidget *parent)
+        : QFrame(parent)
+    {
+        setFrameShape(QFrame::StyledPanel);
+        setBackgroundRole(QPalette::Base);
+        setAutoFillBackground(true);
+
+        const int gap = fontMetrics().height() / 2;
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(gap * 2, gap * 3 / 2, gap * 2, gap * 3 / 2);
+        layout->setSpacing(gap / 2);
+
+        auto *header = new QHBoxLayout;
+        auto *from = new QLabel(message.from.displayName(), this);
+        QFont bold = from->font();
+        bold.setWeight(QFont::DemiBold);
+        from->setFont(bold);
+        header->addWidget(from);
+        if (!message.from.name.isEmpty()) {
+            header->addWidget(mutedLabel(message.from.address, this));
+        }
+        header->addStretch();
+        header->addWidget(mutedLabel(QLocale().toString(message.date, QLocale::ShortFormat), this));
+        layout->addLayout(header);
+
+        m_snippet = mutedLabel(message.snippet, this);
+        m_snippet->setTextFormat(Qt::PlainText);
+        layout->addWidget(m_snippet);
+
+        m_details = new QWidget(this);
+        auto *details = new QVBoxLayout(m_details);
+        details->setContentsMargins(0, 0, 0, 0);
+        details->setSpacing(gap);
+        details->addWidget(mutedLabel(recipients(message), m_details));
+        auto *body = new QLabel(message.body, m_details);
+        body->setTextFormat(Qt::PlainText);
+        body->setWordWrap(true);
+        body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        details->addWidget(body);
+        layout->addWidget(m_details);
+
+        setExpanded(expanded);
+    }
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        // Only the header toggles, so selecting body text does not collapse the card.
+        if (!m_expanded || event->position().y() < m_details->geometry().top()) {
+            setExpanded(!m_expanded);
+        }
+        QFrame::mouseReleaseEvent(event);
+    }
+
+private:
+    void setExpanded(bool expanded)
+    {
+        m_expanded = expanded;
+        m_details->setVisible(expanded);
+        m_snippet->setVisible(!expanded);
+        setCursor(expanded ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    }
+
+    QLabel *m_snippet;
+    QWidget *m_details;
+    bool m_expanded = false;
+};
+
+}
+
+ReaderView::ReaderView(QHash<QString, QString> labelNames, QWidget *parent)
+    : QWidget(parent)
+    , m_labelNames(std::move(labelNames))
+    , m_stack(new QStackedLayout(this))
+    , m_placeholder(new QWidget(this))
+    , m_conversation(new QWidget)
+    , m_subject(new QLabel(m_conversation))
+    , m_labels(mutedLabel({}, m_conversation))
+    , m_messages(new QVBoxLayout)
+{
+    setBackgroundRole(QPalette::Base);
+    setAutoFillBackground(true);
+
+    auto *placeholderLayout = new QVBoxLayout(m_placeholder);
+    placeholderLayout->addStretch();
+    auto *icon = new QLabel(m_placeholder);
+    const int iconSize = style()->pixelMetric(QStyle::PM_LargeIconSize) * 2;
+    icon->setPixmap(QIcon::fromTheme(u"mail-message"_s).pixmap(iconSize, QIcon::Disabled));
+    icon->setAlignment(Qt::AlignCenter);
+    placeholderLayout->addWidget(icon);
+    auto *placeholderText = mutedLabel(i18nc("@info:placeholder", "No conversation selected"), m_placeholder);
+    QFont large = placeholderText->font();
+    large.setPointSizeF(large.pointSizeF() * 1.3);
+    placeholderText->setFont(large);
+    placeholderText->setAlignment(Qt::AlignCenter);
+    placeholderLayout->addWidget(placeholderText);
+    placeholderLayout->addStretch();
+    m_stack->addWidget(m_placeholder);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(m_conversation);
+    m_conversation->setBackgroundRole(QPalette::Base);
+
+    const int gap = fontMetrics().height();
+    auto *layout = new QVBoxLayout(m_conversation);
+    layout->setContentsMargins(gap * 3 / 2, gap * 3 / 2, gap * 3 / 2, gap * 3 / 2);
+    layout->setSpacing(gap / 2);
+    QFont title = m_subject->font();
+    title.setPointSizeF(title.pointSizeF() * 1.5);
+    title.setWeight(QFont::DemiBold);
+    m_subject->setFont(title);
+    m_subject->setWordWrap(true);
+    m_subject->setTextFormat(Qt::PlainText);
+    m_subject->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_subject);
+    layout->addWidget(m_labels);
+    layout->addSpacing(gap / 2);
+    m_messages->setSpacing(gap / 2);
+    layout->addLayout(m_messages);
+    layout->addStretch();
+    m_stack->addWidget(scroll);
+}
+
+void ReaderView::setThread(const Mail::Thread &thread)
+{
+    m_threadId = thread.id;
+    m_subject->setText(thread.subject.isEmpty() ? i18nc("@info thread without a subject", "(no subject)") : thread.subject);
+    updateLabels(thread);
+
+    qDeleteAll(m_conversation->findChildren<MessageCard *>(Qt::FindDirectChildrenOnly));
+    for (qsizetype i = 0; i < thread.messages.size(); ++i) {
+        const auto &message = thread.messages.at(i);
+        const bool expanded = message.unread || i == thread.messages.size() - 1;
+        m_messages->addWidget(new MessageCard(message, expanded, m_conversation));
+    }
+    m_stack->setCurrentIndex(1);
+}
+
+void ReaderView::updateLabels(const Mail::Thread &thread)
+{
+    QStringList labels;
+    for (const auto &[id, name] : m_labelNames.asKeyValueRange()) {
+        if (thread.hasLabel(id)) {
+            labels.append(name);
+        }
+    }
+    labels.sort(Qt::CaseInsensitive);
+    m_labels->setText(labels.join(u"  ·  "_s));
+    m_labels->setVisible(!labels.isEmpty());
+}
+
+void ReaderView::clear()
+{
+    m_threadId.clear();
+    m_stack->setCurrentIndex(0);
+}
+
+QString ReaderView::threadId() const
+{
+    return m_threadId;
+}
+
+QString ReaderView::subject() const
+{
+    return m_threadId.isEmpty() ? QString() : m_subject->text();
+}
+
+}
+
+#include "readerview.moc"

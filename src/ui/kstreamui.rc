@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<gui name="kstream" version="1"
+     xmlns="http://www.kde.org/standards/kxmlgui/1.0"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0 http://www.kde.org/standards/kxmlgui/1.0/kxmlgui.xsd">
+  <MenuBar>
+    <Menu name="file">
+      <Action name="compose"/>
+    </Menu>
+    <Menu name="edit">
+      <Action name="focus_search"/>
+    </Menu>
+    <Menu name="view">
+      <Action name="show_sidebar"/>
+    </Menu>
+    <Menu name="go">
+      <Action name="go_inbox"/>
+      <Action name="go_starred"/>
+      <Action name="go_sent"/>
+      <Action name="go_drafts"/>
+      <Action name="go_all_mail"/>
+      <Separator/>
+      <Action name="next_thread"/>
+      <Action name="previous_thread"/>
+    </Menu>
+    <Menu name="message">
+      <text context="@title:menu">&amp;Message</text>
+      <Action name="reply"/>
+      <Action name="reply_all"/>
+      <Action name="forward"/>
+      <Separator/>
+      <Action name="archive"/>
+      <Action name="trash"/>
+      <Action name="spam"/>
+      <Separator/>
+      <Action name="mark_read"/>
+      <Action name="mark_unread"/>
+      <Action name="star"/>
+      <Separator/>
+      <Action name="label_as"/>
+      <Action name="move_to"/>
+      <Action name="snooze"/>
+    </Menu>
+  </MenuBar>
+
+  <ToolBar name="mainToolBar" noMerge="1">
+    <text context="@title:menu">Main Toolbar</text>
+    <Action name="compose"/>
+    <Separator/>
+    <Action name="archive"/>
+    <Action name="trash"/>
+    <Action name="spam"/>
+    <Separator/>
+    <Action name="mark_unread"/>
+    <Action name="star"/>
+    <Separator/>
+    <Action name="label_as"/>
+    <Action name="move_to"/>
+    <Action name="snooze"/>
+    <Spacer name="spacer"/>
+    <Action name="search_field"/>
+    <Action name="hamburger_menu"/>
+  </ToolBar>
+
+  <Menu name="thread_context_menu">
+    <Action name="reply"/>
+    <Action name="reply_all"/>
+    <Action name="forward"/>
+    <Separator/>
+    <Action name="archive"/>
+    <Action name="trash"/>
+    <Action name="spam"/>
+    <Separator/>
+    <Action name="mark_read"/>
+    <Action name="mark_unread"/>
+    <Action name="star"/>
+    <Separator/>
+    <Action name="label_as"/>
+    <Action name="move_to"/>
+    <Action name="snooze"/>
+  </Menu>
+</gui>

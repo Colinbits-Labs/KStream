@@ -1,0 +1,324 @@
+#include "mainwindow.h"
+
+#include "mail/labels.h"
+#include "readerview.h"
+#include "sidebar.h"
+#include "threaddelegate.h"
+#include "threadlistmodel.h"
+
+#include <KActionCollection>
+#include <KConfigGroup>
+#include <KHamburgerMenu>
+#include <KLocalizedString>
+#include <KSharedConfig>
+#include <KStandardAction>
+#include <KToggleAction>
+#include <KXMLGUIFactory>
+
+#include <QLineEdit>
+#include <QListView>
+#include <QMenu>
+#include <QMenuBar>
+#include <QSplitter>
+#include <QWidgetAction>
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+namespace KStream::Ui
+{
+namespace
+{
+
+namespace L = Mail::Labels;
+
+QHash<QString, QString> readerLabelNames(const QList<Mail::Label> &labels)
+{
+    QHash<QString, QString> names{{L::Inbox, i18nc("@item mailbox", "Inbox")}, {L::Important, i18nc("@item label", "Important")}};
+    for (const auto &label : labels) {
+        names.insert(label.id, label.name);
+    }
+    return names;
+}
+
+}
+
+MainWindow::MainWindow(Demo::Mailbox mailbox, QWidget *parent)
+    : KXmlGuiWindow(parent)
+    , m_threads(new ThreadListModel(this))
+    , m_filter(new ThreadFilterModel(m_threads, this))
+    , m_sidebar(new Sidebar(mailbox.account, mailbox.labels, m_threads, this))
+    , m_list(new QListView(this))
+    , m_reader(new ReaderView(readerLabelNames(mailbox.labels), this))
+    , m_splitter(new QSplitter(this))
+    , m_search(new QLineEdit(this))
+{
+    m_threads->setThreads(std::move(mailbox.threads));
+
+    m_list->setModel(m_filter);
+    m_list->setItemDelegate(new ThreadDelegate(m_list));
+    m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    // Rows are all the same height, which keeps scrolling fast with 50k threads.
+    m_list->setUniformItemSizes(true);
+    m_list->setFrameShape(QFrame::NoFrame);
+    m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+
+    m_splitter->addWidget(m_sidebar);
+    m_splitter->addWidget(m_list);
+    m_splitter->addWidget(m_reader);
+    m_splitter->setChildrenCollapsible(false);
+    m_splitter->setStretchFactor(2, 1);
+    setCentralWidget(m_splitter);
+
+    m_search->setPlaceholderText(i18nc("@info:placeholder", "Search"));
+    m_search->setClearButtonEnabled(true);
+    m_search->addAction(QIcon::fromTheme(u"search"_s), QLineEdit::LeadingPosition);
+    m_search->setMinimumWidth(fontMetrics().averageCharWidth() * 28);
+
+    // Fixed rather than taken from KAboutData so tests find the same .rc resource.
+    setComponentName(u"kstream"_s, i18nc("@title application name", "KStream"));
+    setupActions();
+    setupGUI(QSize(1280, 800), StandardWindowOptions(Default).setFlag(StatusBar, false), u"kstreamui.rc"_s);
+
+    const KConfigGroup group(KSharedConfig::openConfig(), u"MainWindow"_s);
+    const int em = fontMetrics().height();
+    if (!m_splitter->restoreState(group.readEntry("SplitterState", QByteArray()))) {
+        m_splitter->setSizes({em * 13, em * 26, em * 40});
+    }
+
+    connect(m_sidebar, &Sidebar::mailboxSelected, this, [this](const Mail::MailboxQuery &query, const QString &title) {
+        m_filter->setQuery(query);
+        setCaption(title);
+        m_list->setCurrentIndex(m_filter->index(0, 0));
+        showCurrentThread();
+    });
+    connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+        updateActions();
+        showCurrentThread();
+    });
+    connect(m_threads, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &topLeft, const QModelIndex &bottomRight) {
+        updateActions();
+        for (int row = topLeft.row(); row <= bottomRight.row(); ++row) {
+            const auto &thread = m_threads->thread(row);
+            if (thread.id == m_reader->threadId()) {
+                m_reader->updateLabels(thread);
+            }
+        }
+    });
+    connect(m_list, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        if (auto *menu = qobject_cast<QMenu *>(factory()->container(u"thread_context_menu"_s, this))) {
+            menu->exec(m_list->viewport()->mapToGlobal(pos));
+        }
+    });
+    connect(m_search, &QLineEdit::textChanged, m_filter, &ThreadFilterModel::setSearchText);
+    connect(m_search, &QLineEdit::returnPressed, m_list, qOverload<>(&QWidget::setFocus));
+
+    m_sidebar->select(Sidebar::Mailbox::Inbox);
+    m_list->setFocus();
+}
+
+QListView *MainWindow::threadList() const
+{
+    return m_list;
+}
+
+ReaderView *MainWindow::reader() const
+{
+    return m_reader;
+}
+
+ThreadListModel *MainWindow::threads() const
+{
+    return m_threads;
+}
+
+bool MainWindow::queryClose()
+{
+    KConfigGroup group(KSharedConfig::openConfig(), u"MainWindow"_s);
+    group.writeEntry("SplitterState", m_splitter->saveState());
+    return KXmlGuiWindow::queryClose();
+}
+
+void MainWindow::setupActions()
+{
+    KActionCollection *ac = actionCollection();
+    const auto add = [ac](const QString &name, const QString &text, const QString &icon, const QList<QKeySequence> &shortcuts) {
+        QAction *action = ac->addAction(name);
+        action->setText(text);
+        action->setIcon(QIcon::fromTheme(icon));
+        KActionCollection::setDefaultShortcuts(action, shortcuts);
+        return action;
+    };
+    // Planned for later milestones; present now so menus, toolbar and the
+    // shortcut editor already have their final shape.
+    const auto planned = [](QAction *action) {
+        action->setEnabled(false);
+    };
+
+    // Defaults follow Gmail's keyboard shortcuts.
+    planned(add(u"compose"_s, i18nc("@action", "New Message"), u"mail-message-new"_s, {Qt::Key_C, Qt::CTRL | Qt::Key_N}));
+    planned(add(u"reply"_s, i18nc("@action", "Reply"), u"mail-reply-sender"_s, {Qt::Key_R}));
+    planned(add(u"reply_all"_s, i18nc("@action", "Reply All"), u"mail-reply-all"_s, {Qt::Key_A}));
+    planned(add(u"forward"_s, i18nc("@action", "Forward"), u"mail-forward"_s, {Qt::Key_F}));
+    planned(add(u"label_as"_s, i18nc("@action", "Label As…"), u"tag"_s, {Qt::Key_L}));
+    planned(add(u"move_to"_s, i18nc("@action", "Move To…"), u"go-jump"_s, {Qt::Key_V}));
+    planned(add(u"snooze"_s, i18nc("@action", "Snooze…"), u"chronometer"_s, {Qt::Key_B}));
+    planned(KStandardAction::undo(this, [] { }, ac));
+    KActionCollection::setDefaultShortcuts(ac->action(KStandardAction::name(KStandardAction::Undo)), {Qt::CTRL | Qt::Key_Z, Qt::Key_Z});
+    planned(KStandardAction::redisplay(this, [] { }, ac));
+    ac->action(u"compose"_s)->setPriority(QAction::NormalPriority);
+
+    const auto onSelection = [&](const QString &name,
+                                 const QString &text,
+                                 const QString &icon,
+                                 const QList<QKeySequence> &shortcuts,
+                                 const QStringList &addLabels,
+                                 const QStringList &removeLabels) {
+        QAction *action = add(name, text, icon, shortcuts);
+        connect(action, &QAction::triggered, this, [this, addLabels, removeLabels] {
+            modifySelection(addLabels, removeLabels);
+        });
+        m_selectionActions.append(action);
+        return action;
+    };
+    onSelection(u"archive"_s, i18nc("@action", "Archive"), u"archive-insert"_s, {Qt::Key_E, Qt::Key_Y}, {}, {L::Inbox});
+    onSelection(u"trash"_s, i18nc("@action", "Move to Trash"), u"edit-delete"_s, {Qt::Key_NumberSign, Qt::Key_Delete}, {L::Trash}, {L::Inbox});
+    onSelection(u"spam"_s, i18nc("@action", "Report Spam"), u"mail-mark-junk"_s, {Qt::Key_Exclam}, {L::Spam}, {L::Inbox});
+    onSelection(u"mark_read"_s, i18nc("@action", "Mark as Read"), u"mail-mark-read"_s, {Qt::SHIFT | Qt::Key_I}, {}, {L::Unread});
+    onSelection(u"mark_unread"_s, i18nc("@action", "Mark as Unread"), u"mail-mark-unread"_s, {Qt::SHIFT | Qt::Key_U}, {L::Unread}, {});
+
+    m_star = new KToggleAction(QIcon::fromTheme(u"starred"_s), i18nc("@action", "Star"), this);
+    ac->addAction(u"star"_s, m_star);
+    KActionCollection::setDefaultShortcut(m_star, Qt::Key_S);
+    connect(m_star, &QAction::triggered, this, [this](bool checked) {
+        modifySelection(checked ? QStringList{L::Starred} : QStringList{}, checked ? QStringList{} : QStringList{L::Starred});
+    });
+    m_selectionActions.append(m_star);
+
+    // The toolbar shows text only for New Message, like Mimestream.
+    for (QAction *action : std::as_const(m_selectionActions)) {
+        action->setPriority(QAction::LowPriority);
+    }
+    for (const auto &name : {u"label_as"_s, u"move_to"_s, u"snooze"_s}) {
+        ac->action(name)->setPriority(QAction::LowPriority);
+    }
+
+    const auto go = [&](const QString &name, const QString &text, const QString &icon, Qt::Key key, Sidebar::Mailbox mailbox) {
+        QAction *action = add(name, text, icon, {QKeySequence(Qt::Key_G, key)});
+        connect(action, &QAction::triggered, this, [this, mailbox] {
+            m_sidebar->select(mailbox);
+        });
+    };
+    go(u"go_inbox"_s, i18nc("@action go to mailbox", "Inbox"), u"mail-folder-inbox"_s, Qt::Key_I, Sidebar::Mailbox::Inbox);
+    go(u"go_starred"_s, i18nc("@action go to mailbox", "Starred"), u"starred"_s, Qt::Key_S, Sidebar::Mailbox::Starred);
+    go(u"go_sent"_s, i18nc("@action go to mailbox", "Sent"), u"mail-folder-sent"_s, Qt::Key_T, Sidebar::Mailbox::Sent);
+    go(u"go_drafts"_s, i18nc("@action go to mailbox", "Drafts"), u"document-edit"_s, Qt::Key_D, Sidebar::Mailbox::Drafts);
+    go(u"go_all_mail"_s, i18nc("@action go to mailbox", "All Mail"), u"folder-mail"_s, Qt::Key_A, Sidebar::Mailbox::AllMail);
+
+    connect(add(u"next_thread"_s, i18nc("@action", "Next Conversation"), u"go-down"_s, {Qt::Key_J}), &QAction::triggered, this, [this] {
+        moveCurrent(1);
+    });
+    connect(add(u"previous_thread"_s, i18nc("@action", "Previous Conversation"), u"go-up"_s, {Qt::Key_K}), &QAction::triggered, this, [this] {
+        moveCurrent(-1);
+    });
+
+    auto *search = new QWidgetAction(this);
+    search->setText(i18nc("@action", "Search"));
+    search->setDefaultWidget(m_search);
+    ac->addAction(u"search_field"_s, search);
+    const auto focusSearch = [this] {
+        m_search->setFocus();
+        m_search->selectAll();
+    };
+    KStandardAction::find(this, focusSearch, ac);
+    connect(add(u"focus_search"_s, i18nc("@action", "Search Mail"), u"search"_s, {Qt::Key_Slash}), &QAction::triggered, this, focusSearch);
+
+    KStandardAction::selectAll(m_list, &QAbstractItemView::selectAll, ac);
+    KStandardAction::quit(this, &QWidget::close, ac);
+
+    auto *showSidebar = new KToggleAction(QIcon::fromTheme(u"view-sidetree"_s), i18nc("@action", "Show Sidebar"), this);
+    showSidebar->setChecked(true);
+    ac->addAction(u"show_sidebar"_s, showSidebar);
+    KActionCollection::setDefaultShortcut(showSidebar, Qt::Key_F9);
+    connect(showSidebar, &QAction::toggled, m_sidebar, &QWidget::setVisible);
+
+    auto *showMenubar = KStandardAction::showMenubar(
+        this,
+        [this](bool show) {
+            menuBar()->setVisible(show);
+        },
+        ac);
+    auto *hamburger = KStandardAction::hamburgerMenu(nullptr, nullptr, ac);
+    hamburger->setMenuBar(menuBar());
+    hamburger->setShowMenuBarAction(showMenubar);
+
+    updateActions();
+}
+
+void MainWindow::updateActions()
+{
+    const QStringList ids = selectedThreadIds();
+    for (QAction *action : std::as_const(m_selectionActions)) {
+        action->setEnabled(!ids.isEmpty());
+    }
+    m_star->setChecked(!ids.isEmpty() && std::ranges::all_of(ids, [this](const QString &id) {
+        return m_threads->find(id)->hasLabel(L::Starred);
+    }));
+}
+
+void MainWindow::showCurrentThread()
+{
+    const QModelIndexList rows = m_list->selectionModel()->selectedRows();
+    if (rows.size() != 1) {
+        m_reader->clear();
+        return;
+    }
+    const Mail::Thread &thread = *m_threads->find(m_filter->threadId(rows.constFirst()));
+    if (thread.id == m_reader->threadId()) {
+        return;
+    }
+    m_reader->setThread(thread);
+    // Opening a conversation reads it, as in Gmail and Mimestream.
+    if (thread.hasLabel(L::Unread)) {
+        m_threads->modifyLabels({thread.id}, {}, {L::Unread});
+    }
+}
+
+QStringList MainWindow::selectedThreadIds() const
+{
+    QStringList ids;
+    const QModelIndexList rows = m_list->selectionModel()->selectedRows();
+    for (const QModelIndex &index : rows) {
+        ids.append(m_filter->threadId(index));
+    }
+    return ids;
+}
+
+void MainWindow::modifySelection(const QStringList &add, const QStringList &remove)
+{
+    const QModelIndexList rows = m_list->selectionModel()->selectedRows();
+    if (rows.isEmpty()) {
+        return;
+    }
+    const int firstRow = std::ranges::min(rows, {}, &QModelIndex::row).row();
+    m_threads->modifyLabels(selectedThreadIds(), add, remove);
+
+    // When the threads left this mailbox, continue with the next (older) one,
+    // which now sits at the same row, like Gmail does after archiving.
+    if (m_list->selectionModel()->selectedRows().isEmpty() && m_filter->rowCount() > 0) {
+        m_list->setCurrentIndex(m_filter->index(std::min(firstRow, m_filter->rowCount() - 1), 0));
+    }
+}
+
+void MainWindow::moveCurrent(int delta)
+{
+    if (m_filter->rowCount() == 0) {
+        return;
+    }
+    const int row = std::clamp(m_list->currentIndex().row() + delta, 0, m_filter->rowCount() - 1);
+    m_list->setCurrentIndex(m_filter->index(row, 0));
+}
+
+}

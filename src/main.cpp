@@ -1,0 +1,62 @@
+#include "demo/demomailbox.h"
+#include "kstream_version.h"
+#include "ui/mainwindow.h"
+
+#include <KAboutData>
+#include <KCrash>
+#include <KIconTheme>
+#include <KLocalizedString>
+#include <KStyleManager>
+
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QTimer>
+
+using namespace Qt::StringLiterals;
+
+int main(int argc, char *argv[])
+{
+    // Breeze icons and style even outside Plasma; must run before QApplication.
+    KIconTheme::initTheme();
+    QApplication app(argc, argv);
+    KStyleManager::initStyle();
+    KLocalizedString::setApplicationDomain("kstream");
+
+    KAboutData about(u"kstream"_s,
+                     i18nc("@title application name", "KStream"),
+                     QStringLiteral(KSTREAM_VERSION_STRING),
+                     i18nc("@info application description", "A native KDE client for Gmail"),
+                     KAboutLicense::Unknown);
+    about.setDesktopFileName(u"io.github.cwood.kstream"_s);
+    KAboutData::setApplicationData(about);
+    QApplication::setWindowIcon(QIcon::fromTheme(u"internet-mail"_s));
+    KCrash::initialize();
+
+    QCommandLineParser parser;
+    const QCommandLineOption screenshot(u"screenshot"_s, i18nc("@info:shell", "Render the window to <file> and exit."), u"file"_s);
+    parser.addOption(screenshot);
+    about.setupCommandLine(&parser);
+    parser.process(app);
+    about.processCommandLine(&parser);
+
+    if (parser.isSet(screenshot)) {
+        // A global menu would not appear in the grab, and creating its platform
+        // menubar crashes Qt under the offscreen platform.
+        QApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
+    }
+
+    // Milestone 1 has no Gmail account yet: the window always shows the demo mailbox.
+    auto *window = new KStream::Ui::MainWindow(KStream::Demo::generate(300, QDateTime::currentDateTime()));
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window->show();
+
+    if (parser.isSet(screenshot)) {
+        const QString path = parser.value(screenshot);
+        // Give the style and fonts one event-loop turn to settle before grabbing.
+        QTimer::singleShot(500, window, [window, path] {
+            const bool saved = window->grab().save(path);
+            QApplication::exit(saved ? 0 : 1);
+        });
+    }
+    return QApplication::exec();
+}

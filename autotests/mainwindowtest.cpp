@@ -1,0 +1,138 @@
+#include "ui/mainwindow.h"
+#include "demo/demomailbox.h"
+#include "mail/labels.h"
+#include "ui/readerview.h"
+#include "ui/threadlistmodel.h"
+
+#include <KActionCollection>
+#include <KLocalizedString>
+#include <KXMLGUIFactory>
+
+#include <QListView>
+#include <QMenu>
+#include <QStandardPaths>
+#include <QTest>
+
+#include <memory>
+
+using namespace Qt::StringLiterals;
+using namespace KStream;
+namespace L = Mail::Labels;
+
+class MainWindowTest : public QObject
+{
+    Q_OBJECT
+
+private:
+    std::unique_ptr<Ui::MainWindow> m_window;
+
+    [[nodiscard]] QAction *action(const QString &name) const
+    {
+        QAction *a = m_window->actionCollection()->action(name);
+        if (!a) {
+            qFatal("missing action %s", qPrintable(name));
+        }
+        return a;
+    }
+
+    [[nodiscard]] QString idAt(int row) const
+    {
+        return m_window->threadList()->model()->index(row, 0).data(Ui::ThreadListModel::ThreadIdRole).toString();
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        // Keeps KXmlGui and KConfig away from the user's real config files.
+        QStandardPaths::setTestModeEnabled(true);
+        KLocalizedString::setApplicationDomain("kstream");
+    }
+
+    void init()
+    {
+        m_window = std::make_unique<Ui::MainWindow>(Demo::generate(120, QDateTime::currentDateTime()));
+        m_window->show();
+    }
+
+    void cleanup()
+    {
+        m_window.reset();
+    }
+
+    void defaultsToGmailShortcuts()
+    {
+        QCOMPARE(action(u"archive"_s)->shortcut(), QKeySequence(Qt::Key_E));
+        QCOMPARE(action(u"star"_s)->shortcut(), QKeySequence(Qt::Key_S));
+        QCOMPARE(action(u"next_thread"_s)->shortcut(), QKeySequence(Qt::Key_J));
+        QCOMPARE(action(u"go_inbox"_s)->shortcut(), QKeySequence(Qt::Key_G, Qt::Key_I));
+        QCOMPARE(action(u"trash"_s)->shortcut(), QKeySequence(Qt::Key_NumberSign));
+    }
+
+    void plannedActionsAreDisabled()
+    {
+        for (const auto &name : {u"compose"_s, u"reply"_s, u"label_as"_s, u"snooze"_s}) {
+            QVERIFY2(!action(name)->isEnabled(), qPrintable(name));
+        }
+    }
+
+    void contextMenuComesFromXmlGui()
+    {
+        auto *menu = qobject_cast<QMenu *>(m_window->factory()->container(u"thread_context_menu"_s, m_window.get()));
+        QVERIFY(menu);
+        QVERIFY(menu->actions().contains(action(u"archive"_s)));
+    }
+
+    void opensFirstInboxThreadAndMarksItRead()
+    {
+        QVERIFY(m_window->windowTitle().contains(u"Inbox"_s));
+        const QString first = idAt(0);
+        QCOMPARE(m_window->reader()->threadId(), first);
+        const auto *threads = m_window->threads();
+        QVERIFY(!threads->find(first)->hasLabel(L::Unread));
+    }
+
+    void archiveContinuesWithNextThread()
+    {
+        const QString first = idAt(0);
+        const QString second = idAt(1);
+        action(u"archive"_s)->trigger();
+
+        QCOMPARE(idAt(0), second);
+        QCOMPARE(m_window->reader()->threadId(), second);
+        const auto *threads = m_window->threads();
+        QVERIFY(!threads->find(first)->hasLabel(L::Inbox));
+    }
+
+    void starTogglesLabel()
+    {
+        const QString first = idAt(0);
+        const auto *threads = m_window->threads();
+        const bool starred = threads->find(first)->hasLabel(L::Starred);
+        action(u"star"_s)->trigger();
+        QCOMPARE(threads->find(first)->hasLabel(L::Starred), !starred);
+        QCOMPARE(action(u"star"_s)->isChecked(), !starred);
+    }
+
+    void jAndKMoveThroughTheList()
+    {
+        action(u"next_thread"_s)->trigger();
+        action(u"next_thread"_s)->trigger();
+        QCOMPARE(m_window->reader()->threadId(), idAt(2));
+        action(u"previous_thread"_s)->trigger();
+        QCOMPARE(m_window->reader()->threadId(), idAt(1));
+    }
+
+    void goActionsSwitchMailbox()
+    {
+        action(u"go_starred"_s)->trigger();
+        QVERIFY(m_window->windowTitle().contains(u"Starred"_s));
+        const auto *model = m_window->threadList()->model();
+        const auto *threads = m_window->threads();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            QVERIFY(threads->find(idAt(row))->hasLabel(L::Starred));
+        }
+    }
+};
+
+QTEST_MAIN(MainWindowTest)
+#include "mainwindowtest.moc"

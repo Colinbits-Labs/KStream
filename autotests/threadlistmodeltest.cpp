@@ -1,0 +1,139 @@
+#include "ui/threadlistmodel.h"
+#include "demo/demomailbox.h"
+#include "mail/labels.h"
+#include "ui/threaddelegate.h"
+
+#include <QAbstractItemModelTester>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+using namespace KStream;
+namespace L = Mail::Labels;
+
+namespace
+{
+
+Mail::Thread makeThread(const QString &id, QSet<QString> labels, const QString &subject = u"Subject"_s)
+{
+    Mail::Thread thread;
+    thread.id = id;
+    thread.subject = subject;
+    thread.messages = {{.id = id + u"-m0"_s,
+                        .from = {u"Ada"_s, u"ada@example.com"_s},
+                        .to = {},
+                        .date = QDateTime(QDate(2026, 11, 28), QTime(9, 0)),
+                        .snippet = u"snippet "_s + id,
+                        .body = {},
+                        .unread = labels.contains(L::Unread)}};
+    thread.labelIds = std::move(labels);
+    return thread;
+}
+
+}
+
+class ThreadListModelTest : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void modelIsConsistent()
+    {
+        Ui::ThreadListModel model;
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        model.setThreads(Demo::generate(50, QDateTime::currentDateTime()).threads);
+        QCOMPARE(model.rowCount(), 50);
+        model.modifyLabels({u"thread-0"_s}, {L::Starred}, {});
+    }
+
+    void mailboxQueryHidesSpamAndTrash()
+    {
+        const auto inboxSpam = makeThread(u"a"_s, {L::Inbox, L::Spam});
+        const auto archived = makeThread(u"b"_s, {});
+        QVERIFY(!Mail::MailboxQuery{{L::Inbox}}.matches(inboxSpam));
+        QVERIFY(Mail::MailboxQuery{{L::Spam}}.matches(inboxSpam));
+        QVERIFY(Mail::MailboxQuery{}.matches(archived));
+        QVERIFY(!Mail::MailboxQuery{}.matches(inboxSpam));
+        QVERIFY(!Mail::MailboxQuery{{L::Inbox}}.matches(archived));
+    }
+
+    void archiveLeavesInboxView()
+    {
+        Ui::ThreadListModel model;
+        model.setThreads({makeThread(u"a"_s, {L::Inbox, L::Unread}), makeThread(u"b"_s, {L::Inbox})});
+        Ui::ThreadFilterModel inbox(&model);
+        inbox.setQuery({{L::Inbox}});
+        QCOMPARE(inbox.rowCount(), 2);
+        QCOMPARE(model.unreadCount({{L::Inbox}}), 1);
+
+        model.modifyLabels({u"a"_s}, {}, {L::Inbox});
+
+        QCOMPARE(inbox.rowCount(), 1);
+        QCOMPARE(inbox.threadId(inbox.index(0, 0)), u"b"_s);
+        QCOMPARE(model.unreadCount({{L::Inbox}}), 0);
+        QCOMPARE(model.count({}), 2);
+    }
+
+    void markReadClearsMessageFlags()
+    {
+        Ui::ThreadListModel model;
+        model.setThreads({makeThread(u"a"_s, {L::Inbox, L::Unread})});
+        QVERIFY(model.thread(0).messages.constFirst().unread);
+
+        model.modifyLabels({u"a"_s}, {}, {L::Unread});
+        QVERIFY(!model.index(0).data(Ui::ThreadListModel::UnreadRole).toBool());
+        QVERIFY(!model.thread(0).messages.constFirst().unread);
+
+        model.modifyLabels({u"a"_s}, {L::Unread}, {});
+        QVERIFY(model.thread(0).messages.constLast().unread);
+    }
+
+    void searchMatchesSubjectSnippetAndSender()
+    {
+        Ui::ThreadListModel model;
+        model.setThreads({makeThread(u"a"_s, {L::Inbox}, u"Lisbon trip"_s), makeThread(u"b"_s, {L::Inbox}, u"Lunch"_s)});
+        Ui::ThreadFilterModel filter(&model);
+        filter.setQuery({{L::Inbox}});
+
+        filter.setSearchText(u"lisbon"_s);
+        QCOMPARE(filter.rowCount(), 1);
+        filter.setSearchText(u"snippet b"_s);
+        QCOMPARE(filter.threadId(filter.index(0, 0)), u"b"_s);
+        filter.setSearchText(u"ADA"_s);
+        QCOMPARE(filter.rowCount(), 2);
+        filter.setSearchText(u"  "_s);
+        QCOMPARE(filter.rowCount(), 2);
+    }
+
+    void demoMailboxIsDeterministic()
+    {
+        const QDateTime now = QDateTime::currentDateTime();
+        const auto first = Demo::generate(100, now);
+        const auto second = Demo::generate(100, now);
+        QCOMPARE(first.threads.size(), 100);
+        for (qsizetype i = 0; i < first.threads.size(); ++i) {
+            QCOMPARE(first.threads.at(i).subject, second.threads.at(i).subject);
+            QCOMPARE(first.threads.at(i).labelIds, second.threads.at(i).labelIds);
+        }
+    }
+
+    void formatDate_data()
+    {
+        QTest::addColumn<QDateTime>("date");
+        QTest::addColumn<QString>("expected");
+        const QLocale locale;
+        const QDateTime today(QDate(2026, 11, 28), QTime(14, 5));
+        QTest::newRow("today") << today << locale.toString(today.time(), QLocale::ShortFormat);
+        QTest::newRow("this year") << QDateTime(QDate(2026, 3, 9), QTime(8, 0)) << locale.toString(QDate(2026, 3, 9), u"MMM d"_s);
+        QTest::newRow("older") << QDateTime(QDate(2024, 3, 9), QTime(8, 0)) << locale.toString(QDate(2024, 3, 9), QLocale::ShortFormat);
+    }
+
+    void formatDate()
+    {
+        QFETCH(QDateTime, date);
+        QFETCH(QString, expected);
+        QCOMPARE(Ui::ThreadDelegate::formatDate(date, QDateTime(QDate(2026, 11, 28), QTime(18, 0))), expected);
+    }
+};
+
+QTEST_GUILESS_MAIN(ThreadListModelTest)
+#include "threadlistmodeltest.moc"
