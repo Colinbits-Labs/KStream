@@ -9,6 +9,7 @@
 
 using namespace Qt::StringLiterals;
 using namespace KStream;
+using namespace std::chrono_literals;
 
 class GmailClientTest : public QObject
 {
@@ -143,10 +144,66 @@ private Q_SLOTS:
     void apiErrorCarriesGoogleMessage()
     {
         auto c = client();
-        const auto result = QCoro::waitFor(c.get(u"drafts"_s));
+        const auto result = QCoro::waitFor(c.get(u"drafts"_s, {}, 1));
         QVERIFY(!result.has_value());
         QCOMPARE(result.error().kind, Gmail::Error::Kind::Api);
-        QCOMPARE(result.error().message, u"Quota exceeded for quota metric"_s);
+        QCOMPARE(result.error().message, u"Request had insufficient authentication scopes."_s);
+        QVERIFY(m_gmail.sleeps.isEmpty());
+    }
+
+    void rateLimitIsRetried_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("429") << u"429"_s;
+        QTest::newRow("403 userRateLimitExceeded") << u"403"_s;
+        QTest::newRow("503") << u"503"_s;
+    }
+
+    void rateLimitIsRetried()
+    {
+        QFETCH(QString, kind);
+        m_gmail.failuresLeft = 2;
+        auto c = client();
+        const auto result = QCoro::waitFor(c.get(u"flaky/"_s + kind, {}, 1));
+        QVERIFY(result.has_value());
+        QCOMPARE(m_gmail.queries.size(), 3);
+        // Exponential: about 1 s, then about 2 s, each with under 1 s of jitter.
+        QCOMPARE(m_gmail.sleeps.size(), 2);
+        QVERIFY(m_gmail.sleeps.at(0) >= 1s && m_gmail.sleeps.at(0) < 2s);
+        QVERIFY(m_gmail.sleeps.at(1) >= 2s && m_gmail.sleeps.at(1) < 3s);
+    }
+
+    void retryAfterOverridesBackoff()
+    {
+        m_gmail.failuresLeft = 1;
+        m_gmail.retryAfter = "7";
+        auto c = client();
+        QVERIFY(QCoro::waitFor(c.get(u"flaky/429"_s, {}, 1)).has_value());
+        QCOMPARE(m_gmail.sleeps, QList<std::chrono::milliseconds>{7s});
+    }
+
+    void rateLimitGivesUpAfterFiveAttempts()
+    {
+        m_gmail.failuresLeft = 100;
+        auto c = client();
+        const auto result = QCoro::waitFor(c.get(u"flaky/429"_s, {}, 1));
+        QVERIFY(!result.has_value());
+        QCOMPARE(result.error().kind, Gmail::Error::Kind::RateLimited);
+        QCOMPARE(m_gmail.queries.size(), 5);
+        QCOMPARE(m_gmail.sleeps.size(), 4);
+    }
+
+    void requestsArePacedToTheQuota()
+    {
+        auto c = client();
+        // threads.get costs 10 units, so 25 spend the 250-unit burst and the
+        // 26th waits for 10 units to refill at 250 a second.
+        for (int i = 0; i < 25; ++i) {
+            QVERIFY(QCoro::waitFor(c.thread(u"t"_s + QString::number(i))).has_value());
+        }
+        QVERIFY(m_gmail.sleeps.isEmpty());
+        QVERIFY(QCoro::waitFor(c.thread(u"t25"_s)).has_value());
+        QCOMPARE(m_gmail.sleeps, QList<std::chrono::milliseconds>{40ms});
     }
 
     void networkErrorWhenServerIsGone()
@@ -157,7 +214,7 @@ private Q_SLOTS:
                 co_return u"token"_s;
             },
             QUrl(u"http://127.0.0.1:1/"_s));
-        const auto result = QCoro::waitFor(c.get(u"profile"_s));
+        const auto result = QCoro::waitFor(c.get(u"profile"_s, {}, 1));
         QVERIFY(!result.has_value());
         QCOMPARE(result.error().kind, Gmail::Error::Kind::Network);
     }

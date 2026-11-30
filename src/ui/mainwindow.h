@@ -16,7 +16,6 @@
 #include <optional>
 
 class KBusyIndicatorWidget;
-class KMessageWidget;
 class QLabel;
 class KToggleAction;
 class QStackedWidget;
@@ -31,6 +30,7 @@ class Account;
 namespace KStream::Ui
 {
 
+class MailboxBanner;
 class ReaderView;
 class Sidebar;
 class ThreadFilterModel;
@@ -84,8 +84,6 @@ private:
     [[nodiscard]] QStringList selectedThreadIds() const;
     void modifySelection(const QStringList &add, const QStringList &remove);
     void moveCurrent(int delta);
-    /// @p retry adds the Refresh action to the banner, which reloads what failed.
-    void showWarning(const QString &text, bool retry = false);
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
     QCoro::Task<> openAccount(Gmail::Profile profile);
@@ -116,7 +114,7 @@ private:
     QStackedWidget *m_pages;
     WelcomePage *m_welcome;
     QWidget *m_mailbox;
-    KMessageWidget *m_banner;
+    MailboxBanner *m_banner;
     Sidebar *m_sidebar;
     QWidget *m_activityFooter;
     KBusyIndicatorWidget *m_activitySpinner;

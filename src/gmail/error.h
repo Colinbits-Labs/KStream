@@ -23,6 +23,9 @@ struct Error {
         Api,
         /// The requested resource does not exist, or a history id has expired.
         NotFound,
+        /// Gmail kept refusing requests for exceeding the user's rate limit,
+        /// even after backing off.
+        RateLimited,
         /// The system keyring was unavailable or refused access.
         Keyring,
     };

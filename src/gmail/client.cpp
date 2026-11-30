@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QRandomGenerator>
 
 #include <array>
 #include <memory>
@@ -29,8 +30,30 @@ void DeleteLater::operator()(QObject *object) const
 namespace
 {
 
+using namespace std::chrono_literals;
+
 constexpr int Unauthorized = 401;
 constexpr int NotFound = 404;
+constexpr int Forbidden = 403;
+constexpr int TooManyRequests = 429;
+constexpr int ServerError = 500;
+
+/// Gmail's quota cost of each method used.
+namespace Cost
+{
+constexpr int Profile = 1;
+constexpr int Labels = 1;
+constexpr int Label = 1;
+constexpr int Threads = 10;
+constexpr int Thread = 10;
+constexpr int History = 2;
+}
+
+/// Five attempts wait 1, 2, 4 and 8 seconds plus jitter in between, so a
+/// request gives up after about 15 seconds.
+constexpr int MaxAttempts = 5;
+constexpr auto FirstBackoff = 1s;
+constexpr int MaxJitterMs = 1000;
 
 /// Everything list rows, the reader and replies need; the rest of the
 /// message is only fetched when it is opened.
@@ -63,6 +86,40 @@ QList<HistoryMessage> historyMessages(const QJsonValue &records)
     return list;
 }
 
+/// Gmail signals rate limits with 429, or with 403 and a rate limit reason
+/// (https://developers.google.com/workspace/gmail/api/guides/handle-errors).
+bool isRateLimited(int status, const QByteArray &body)
+{
+    if (status == TooManyRequests) {
+        return true;
+    }
+    if (status != Forbidden) {
+        return false;
+    }
+    const QJsonObject error = QJsonDocument::fromJson(body).object().value("error"_L1).toObject();
+    if (error.value("status"_L1).toString() == "RESOURCE_EXHAUSTED"_L1) {
+        return true;
+    }
+    const QJsonArray errors = error.value("errors"_L1).toArray();
+    return std::ranges::any_of(errors, [](const QJsonValue &detail) {
+        const QString reason = detail["reason"_L1].toString();
+        return reason == "rateLimitExceeded"_L1 || reason == "userRateLimitExceeded"_L1;
+    });
+}
+
+/// Retry-After when Gmail sends it, else exponential backoff with jitter so
+/// parallel requests do not retry in lockstep.
+std::chrono::milliseconds retryDelay(int retry, const QNetworkReply &reply)
+{
+    bool ok = false;
+    const int seconds = reply.rawHeader("Retry-After").toInt(&ok);
+    if (ok && seconds >= 0) {
+        return std::chrono::seconds(seconds);
+    }
+    const auto jitter = std::chrono::milliseconds(QRandomGenerator::global()->bounded(MaxJitterMs));
+    return std::chrono::duration_cast<std::chrono::milliseconds>(FirstBackoff * (1U << static_cast<unsigned>(retry))) + jitter;
+}
+
 /// Google's error bodies look like {"error": {"code": 403, "message": "..."}}.
 QString apiErrorMessage(const QByteArray &body, int status)
 {
@@ -78,20 +135,27 @@ QUrl Client::defaultBaseUrl()
     return QUrl(u"https://gmail.googleapis.com/gmail/v1/users/me/"_s);
 }
 
-Client::Client(QNetworkAccessManager *network, TokenSource tokens, QUrl baseUrl)
+Client::Client(QNetworkAccessManager *network, TokenSource tokens, QUrl baseUrl, Timing timing)
     : m_network(network)
     , m_tokens(std::move(tokens))
     , m_baseUrl(std::move(baseUrl))
+    , m_timing(std::move(timing))
+    , m_quota(std::make_shared<QuotaBudget>(m_timing.clock))
 {
 }
 
-QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query)
+QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int cost)
 {
     QUrl url = m_baseUrl.resolved(QUrl(path));
     url.setQuery(query);
 
-    for (const bool forceRefresh : {false, true}) {
-        const Result<QString> token = co_await m_tokens(forceRefresh);
+    bool refreshed = false;
+    int retries = 0;
+    while (true) {
+        if (const auto wait = m_quota->reserve(cost); wait > 0ms) {
+            co_await m_timing.sleep(wait);
+        }
+        const Result<QString> token = co_await m_tokens(refreshed);
         if (!token) {
             co_return std::unexpected(token.error());
         }
@@ -101,12 +165,24 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query)
         co_await reply.get();
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == Unauthorized && !forceRefresh) {
+        if (status == Unauthorized && !refreshed) {
+            refreshed = true;
             continue;
         }
         const QByteArray body = reply->readAll();
         if (status == 0) {
             co_return std::unexpected(Error{.kind = Error::Kind::Network, .message = reply->errorString()});
+        }
+        const bool rateLimited = isRateLimited(status, body);
+        if ((rateLimited || status >= ServerError) && retries + 1 < MaxAttempts) {
+            co_await m_timing.sleep(retryDelay(retries++, *reply));
+            continue;
+        }
+        if (rateLimited) {
+            co_return std::unexpected(Error{
+                .kind = Error::Kind::RateLimited,
+                .message = i18n("Gmail is limiting how fast KStream can download. Try again in a minute."),
+            });
         }
         if (status >= 400) {
             const auto kind = status == Unauthorized ? Error::Kind::Auth : status == NotFound ? Error::Kind::NotFound : Error::Kind::Api;
@@ -114,13 +190,11 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query)
         }
         co_return QJsonDocument::fromJson(body).object();
     }
-    // Only reached if the refreshed token was rejected too, which returns above.
-    co_return std::unexpected(Error{.kind = Error::Kind::Auth, .message = i18n("Google rejected the access token.")});
 }
 
 QCoro::Task<Result<Profile>> Client::profile()
 {
-    const Result<QJsonObject> json = co_await get(u"profile"_s);
+    const Result<QJsonObject> json = co_await get(u"profile"_s, {}, Cost::Profile);
     if (!json) {
         co_return std::unexpected(json.error());
     }
@@ -135,7 +209,7 @@ QCoro::Task<Result<Profile>> Client::profile()
 
 QCoro::Task<Result<QList<QJsonObject>>> Client::labels()
 {
-    const Result<QJsonObject> json = co_await get(u"labels"_s);
+    const Result<QJsonObject> json = co_await get(u"labels"_s, {}, Cost::Labels);
     if (!json) {
         co_return std::unexpected(json.error());
     }
@@ -149,7 +223,7 @@ QCoro::Task<Result<QList<QJsonObject>>> Client::labels()
 
 QCoro::Task<Result<Mail::LabelCounts>> Client::labelCounts(QString id)
 {
-    const Result<QJsonObject> json = co_await get(u"labels/"_s + id);
+    const Result<QJsonObject> json = co_await get(u"labels/"_s + id, {}, Cost::Label);
     if (!json) {
         co_return std::unexpected(json.error());
     }
@@ -173,7 +247,7 @@ QCoro::Task<Result<ThreadPage>> Client::threads(QStringList labelIds, QString pa
     if (!pageToken.isEmpty()) {
         query.addQueryItem(u"pageToken"_s, pageToken);
     }
-    const Result<QJsonObject> json = co_await get(u"threads"_s, query);
+    const Result<QJsonObject> json = co_await get(u"threads"_s, query, Cost::Threads);
     if (!json) {
         co_return std::unexpected(json.error());
     }
@@ -193,7 +267,7 @@ QCoro::Task<Result<QJsonObject>> Client::thread(QString id)
     for (const char *name : metadataHeaders) {
         query.addQueryItem(u"metadataHeaders"_s, QString::fromLatin1(name));
     }
-    co_return co_await get(u"threads/"_s + id, query);
+    co_return co_await get(u"threads/"_s + id, query, Cost::Thread);
 }
 
 QCoro::Task<Result<HistoryPage>> Client::history(QString startHistoryId, QString pageToken)
@@ -203,7 +277,7 @@ QCoro::Task<Result<HistoryPage>> Client::history(QString startHistoryId, QString
     if (!pageToken.isEmpty()) {
         query.addQueryItem(u"pageToken"_s, pageToken);
     }
-    const Result<QJsonObject> json = co_await get(u"history"_s, query);
+    const Result<QJsonObject> json = co_await get(u"history"_s, query, Cost::History);
     if (!json) {
         co_return std::unexpected(json.error());
     }

@@ -5,6 +5,7 @@ ecm_add_tests(
     threadlistmodeltest.cpp
     mainwindowtest.cpp
     gmailparsetest.cpp
+    quotatest.cpp
     LINK_LIBRARIES kstreamcore Qt6::Test
 )
 
@@ -15,6 +16,6 @@ ecm_add_tests(
 )
 
 # KXmlGui and the views need a platform, but never the user's display.
-set_tests_properties(threadlistmodeltest mainwindowtest gmailparsetest gmailclienttest mailboxloadertest PROPERTIES
+set_tests_properties(threadlistmodeltest mainwindowtest gmailparsetest quotatest gmailclienttest mailboxloadertest PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )

@@ -6,6 +6,7 @@
 #include "gmail/account.h"
 #include "gmail/parse.h"
 #include "mail/labels.h"
+#include "mailboxbanner.h"
 #include "readerview.h"
 #include "sidebar.h"
 #include "sync/mailboxloader.h"
@@ -68,7 +69,7 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     , m_pages(new QStackedWidget(this))
     , m_welcome(new WelcomePage(m_pages))
     , m_mailbox(new QWidget(m_pages))
-    , m_banner(new KMessageWidget(m_mailbox))
+    , m_banner(new MailboxBanner(m_mailbox))
     , m_sidebar(new Sidebar(m_threads, this))
     , m_activityFooter(new QWidget(this))
     , m_activitySpinner(new KBusyIndicatorWidget(m_activityFooter))
@@ -113,9 +114,6 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     m_splitter->setChildrenCollapsible(false);
     m_splitter->setStretchFactor(2, 1);
 
-    m_banner->setWordWrap(true);
-    m_banner->setPosition(KMessageWidget::Header);
-    m_banner->hide();
     auto *mailboxLayout = new QVBoxLayout(m_mailbox);
     mailboxLayout->setContentsMargins(0, 0, 0, 0);
     mailboxLayout->setSpacing(0);
@@ -214,7 +212,7 @@ void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &l
 
 void MainWindow::showWelcome(const QString &error)
 {
-    m_banner->hide();
+    m_banner->reset();
     m_pages->setCurrentWidget(m_welcome);
     setCaption(i18nc("@title:window", "Welcome"));
     if (error.isEmpty()) {
@@ -256,9 +254,10 @@ QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
     // Selects the Inbox, which loads it.
     showMailbox(profile.emailAddress, labels ? Gmail::parseUserLabels(*labels) : QList<Mail::Label>{}, {});
     if (!labels) {
-        showWarning(i18nc("@info", "Could not load your labels: %1", labels.error().message));
+        m_banner->showWarning(MailboxBanner::Source::Labels, i18nc("@info", "Could not load your labels: %1", labels.error().message));
         co_return;
     }
+    m_banner->clearWarning(MailboxBanner::Source::Labels);
     co_await loadCounts();
 }
 
@@ -281,11 +280,13 @@ QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load 
             m_pageTokens.remove(labelIds);
         }
         const Gmail::Error &error = page.error();
-        showWarning(error.kind == Gmail::Error::Kind::Network ? i18nc("@info", "Cannot reach Gmail to download %1: %2", title, error.message)
-                                                              : i18nc("@info", "Could not download %1: %2", title, error.message),
-                    true);
+        m_banner->showWarning(MailboxBanner::Source::Mailbox,
+                              error.kind == Gmail::Error::Kind::Network ? i18nc("@info", "Cannot reach Gmail to download %1: %2", title, error.message)
+                                                                        : i18nc("@info", "Could not download %1: %2", title, error.message),
+                              m_refresh);
         co_return;
     }
+    m_banner->clearWarning(MailboxBanner::Source::Mailbox);
     m_threads->mergeThreads(page->threads);
     // Coming back to a mailbox lists its newest page again, but scrolling
     // carries on from the deepest page loaded so far.
@@ -304,17 +305,20 @@ QCoro::Task<> MainWindow::loadCounts()
     }
     if (!counts) {
         const Gmail::Error &error = counts.error();
-        showWarning(error.kind == Gmail::Error::Kind::Network ? i18nc("@info", "Cannot reach Gmail to update the counts: %1", error.message)
-                                                              : i18nc("@info", "Could not update the counts: %1", error.message),
-                    true);
+        m_banner->showWarning(MailboxBanner::Source::Counts,
+                              error.kind == Gmail::Error::Kind::Network ? i18nc("@info", "Cannot reach Gmail to update the counts: %1", error.message)
+                                                                        : i18nc("@info", "Could not update the counts: %1", error.message),
+                              m_refresh);
         co_return;
     }
+    m_banner->clearWarning(MailboxBanner::Source::Counts);
     m_sidebar->setLabelCounts(*counts);
 }
 
 void MainWindow::refresh()
 {
-    m_banner->animatedHide();
+    // The banner stays until the retried download succeeds, so a retry that
+    // fails again does not slide it out and back in.
     m_pageTokens.clear();
     QCoro::connect(loadMailbox(m_filter->query().requiredLabels, m_mailboxTitle, Load::Reload), this, [] { });
     QCoro::connect(loadCounts(), this, [] { });
@@ -323,17 +327,6 @@ void MainWindow::refresh()
 bool MainWindow::isOnline() const
 {
     return m_account && m_account->hasSavedSession() && m_pages->currentWidget() == m_mailbox;
-}
-
-void MainWindow::showWarning(const QString &text, bool retry)
-{
-    m_banner->setMessageType(KMessageWidget::Warning);
-    m_banner->setText(text);
-    m_banner->removeAction(m_refresh);
-    if (retry) {
-        m_banner->addAction(m_refresh);
-    }
-    m_banner->animatedShow();
 }
 
 MainWindow::ActivityGuard MainWindow::startActivity(const QString &description, std::optional<QStringList> mailbox)

@@ -7,14 +7,19 @@
 #include "gmailfixtures.h"
 
 #include <QCoroTask>
+#include <QHttpHeaders>
 #include <QHttpServer>
 #include <QHttpServerResponse>
 #include <QJsonArray>
 #include <QNetworkAccessManager>
 #include <QTcpServer>
 
+#include <chrono>
+
 /// A local stand-in for the Gmail REST API that serves the fixtures in
-/// autotests/data/ and records what it was asked.
+/// autotests/data/ and records what it was asked. Its clients run on a fake
+/// clock that only moves when they sleep, so pacing and backoff take no real
+/// time.
 class FakeGmail : public QObject
 {
 public:
@@ -24,6 +29,12 @@ public:
     QStringList threadGets;
     /// "current" or "refresh" for each token the client asked for.
     QStringList tokenRequests;
+    /// Every delay a client slept for, pacing and backoff alike, in order.
+    QList<std::chrono::milliseconds> sleeps;
+    /// How many more requests to flaky/<kind> fail before one succeeds.
+    int failuresLeft = 0;
+    /// Sent as Retry-After with flaky failures when not empty.
+    QByteArray retryAfter;
 
     explicit FakeGmail(QObject *parent = nullptr)
         : QObject(parent)
@@ -83,7 +94,31 @@ public:
             return {gmailFixture(u"history.json"_s)};
         });
         m_server.route(u"/gmail/v1/users/me/drafts"_s, [] -> QHttpServerResponse {
-            return {errorBody(u"Quota exceeded for quota metric"_s), Status::Forbidden};
+            return {errorBody(u"Request had insufficient authentication scopes."_s), Status::Forbidden};
+        });
+        // Fails the next failuresLeft requests as <kind> says: "429", "403"
+        // (a rate limit reason) or "503".
+        m_server.route(u"/gmail/v1/users/me/flaky/<arg>"_s, [this](const QString &kind, const QHttpServerRequest &request) -> QHttpServerResponse {
+            queries.append(request.query());
+            if (failuresLeft == 0) {
+                return {QJsonObject{{u"ok"_s, true}}};
+            }
+            --failuresLeft;
+            QJsonObject error{{u"message"_s, u"Quota exceeded for quota metric 'Total Query Cost'"_s}};
+            auto status = Status::ServiceUnavailable;
+            if (kind == u"429"_s) {
+                status = Status::TooManyRequests;
+            } else if (kind == u"403"_s) {
+                status = Status::Forbidden;
+                error.insert(u"errors"_s, QJsonArray{QJsonObject{{u"reason"_s, u"userRateLimitExceeded"_s}}});
+            }
+            QHttpServerResponse response(QJsonObject{{u"error"_s, error}}, status);
+            if (!retryAfter.isEmpty()) {
+                QHttpHeaders headers = response.headers();
+                headers.append("Retry-After", retryAfter);
+                response.setHeaders(headers);
+            }
+            return response;
         });
 
         if (!m_tcp->listen(QHostAddress::LocalHost) || !m_server.bind(m_tcp)) {
@@ -101,7 +136,15 @@ public:
                 [this](bool forceRefresh) {
                     return token(forceRefresh);
                 },
-                base};
+                base,
+                {.clock =
+                     [this] {
+                         return m_now;
+                     },
+                 .sleep =
+                     [this](std::chrono::milliseconds delay) {
+                         return sleep(delay);
+                     }}};
     }
 
     [[nodiscard]] QNetworkAccessManager *network()
@@ -114,12 +157,23 @@ public:
         queries.clear();
         threadGets.clear();
         tokenRequests.clear();
+        sleeps.clear();
+        failuresLeft = 0;
+        retryAfter.clear();
     }
 
 private:
     QHttpServer m_server;
     QTcpServer *m_tcp;
     QNetworkAccessManager m_network;
+    std::chrono::steady_clock::time_point m_now;
+
+    QCoro::Task<> sleep(std::chrono::milliseconds delay)
+    {
+        sleeps.append(delay);
+        m_now += delay;
+        co_return;
+    }
 
     QCoro::Task<KStream::Gmail::Result<QString>> token(bool forceRefresh)
     {
