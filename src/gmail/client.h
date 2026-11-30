@@ -5,14 +5,18 @@
 
 #include "error.h"
 #include "mail/thread.h"
+#include "quota.h"
 
 #include <QCoroTask>
+#include <QCoroTimer>
 #include <QJsonObject>
 #include <QStringList>
 #include <QUrl>
 #include <QUrlQuery>
 
+#include <chrono>
 #include <functional>
+#include <memory>
 
 class QNetworkAccessManager;
 class QObject;
@@ -60,7 +64,23 @@ struct HistoryPage {
     QString nextPageToken;
 };
 
+/// How a Client reads the time and waits; tests pass a fake clock. Outside
+/// Client because a nested struct's member initializers cannot be used in a
+/// default argument of the class that encloses it.
+struct Timing {
+    QuotaBudget::Clock clock = [] {
+        return std::chrono::steady_clock::now();
+    };
+    std::function<QCoro::Task<>(std::chrono::milliseconds)> sleep = [](std::chrono::milliseconds delay) {
+        return QCoro::sleepFor(delay);
+    };
+};
+
 /// Calls the Gmail REST API for the signed-in user.
+///
+/// Requests are paced to Gmail's per-user quota, and ones refused for rate
+/// limits or server errors are retried with exponential backoff. Copies share
+/// one quota budget.
 class Client
 {
 public:
@@ -70,11 +90,13 @@ public:
 
     [[nodiscard]] static QUrl defaultBaseUrl();
 
-    Client(QNetworkAccessManager *network, TokenSource tokens, QUrl baseUrl = defaultBaseUrl());
+    Client(QNetworkAccessManager *network, TokenSource tokens, QUrl baseUrl = defaultBaseUrl(), Timing timing = {});
 
-    /// GET @p path relative to the user's API root, retrying once with a
-    /// refreshed token if the first attempt is rejected as unauthorized.
-    [[nodiscard]] QCoro::Task<Result<QJsonObject>> get(QString path, QUrlQuery query = {});
+    /// GET @p path relative to the user's API root, which costs @p cost units
+    /// of the user's quota (see Gmail's quota table). Retries once with a
+    /// refreshed token if rejected as unauthorized, and up to four times with
+    /// growing delays if rate limited or Gmail fails with a server error.
+    [[nodiscard]] QCoro::Task<Result<QJsonObject>> get(QString path, QUrlQuery query, int cost);
 
     [[nodiscard]] QCoro::Task<Result<Profile>> profile();
     /// Every label, system and user, as raw Label resources (see parse.h).
@@ -96,6 +118,10 @@ private:
     QNetworkAccessManager *m_network;
     TokenSource m_tokens;
     QUrl m_baseUrl;
+    Timing m_timing;
+    /// Shared because coroutines take the client by value, and every copy
+    /// spends from the same per-user quota.
+    std::shared_ptr<QuotaBudget> m_quota;
 };
 
 }

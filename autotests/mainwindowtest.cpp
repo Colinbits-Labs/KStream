@@ -4,6 +4,7 @@
 #include "ui/mainwindow.h"
 #include "demo/demomailbox.h"
 #include "mail/labels.h"
+#include "ui/mailboxbanner.h"
 #include "ui/readerview.h"
 #include "ui/sidebar.h"
 #include "ui/threadlistmodel.h"
@@ -167,6 +168,33 @@ private Q_SLOTS:
         QCOMPARE(requested.count(), 0);
         view.scrollTo(filter.index(rows - 4, 0), QAbstractItemView::PositionAtBottom);
         QVERIFY(requested.count() > 0);
+    }
+
+    void bannerRepeatsWithoutAnimatingAgain()
+    {
+        Ui::MailboxBanner banner;
+        QAction retry;
+        QSignalSpy shown(&banner, &KMessageWidget::showAnimationFinished);
+        banner.showWarning(Ui::MailboxBanner::Source::Mailbox, u"Could not download Updates"_s, &retry);
+        QTRY_COMPARE(shown.count(), 1);
+        banner.showWarning(Ui::MailboxBanner::Source::Mailbox, u"Could not download Updates"_s, &retry);
+        banner.showWarning(Ui::MailboxBanner::Source::Counts, u"Could not update the counts"_s, &retry);
+        QTest::qWait(50);
+        QCOMPARE(shown.count(), 1);
+        QCOMPARE(banner.text(), u"Could not update the counts"_s);
+        QCOMPARE(banner.actions(), QList<QAction *>{&retry});
+    }
+
+    void bannerHidesOnlyWhenItsSourceSucceeds()
+    {
+        Ui::MailboxBanner banner;
+        banner.showWarning(Ui::MailboxBanner::Source::Counts, u"Could not update the counts"_s);
+        QTRY_VERIFY(banner.isVisible() && !banner.isShowAnimationRunning());
+        banner.clearWarning(Ui::MailboxBanner::Source::Mailbox);
+        QTest::qWait(50);
+        QVERIFY(banner.isVisible());
+        banner.clearWarning(Ui::MailboxBanner::Source::Counts);
+        QTRY_VERIFY(banner.isHidden());
     }
 
     void demoNeverPages()

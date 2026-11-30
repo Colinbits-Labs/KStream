@@ -27,10 +27,11 @@ in commit bodies, and prefer the boring, idiomatic KDE way over clever code.
 ```
 src/mail/    Gmail domain types: Thread, Message, Label ids. No Qt Widgets.
 src/demo/    Deterministic demo mailbox (`--demo`, screenshots, tests).
-src/gmail/   Account (OAuth sign-in, keyring), REST Client, client credentials.
+src/gmail/   Account (OAuth sign-in, keyring), REST Client (quota pacing,
+             backoff), client credentials.
 src/ui/      Main window, models, delegates, reader, kstreamui.rc.
 src/sync/    Loading mailboxes and counts on demand; (M2) live updates via
-             history.list polling, quota/backoff.
+             history.list polling.
 src/mime/    (M3) KMime/mimetreeparser glue.
 autotests/   Qt Test, one executable per unit, run by ctest.
 ```
