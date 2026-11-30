@@ -3,6 +3,8 @@
 
 #include "client.h"
 
+#include "mail/labels.h"
+
 #include <KLocalizedString>
 
 #include <QCoroNetworkReply>
@@ -145,10 +147,28 @@ QCoro::Task<Result<QList<QJsonObject>>> Client::labels()
     co_return labels;
 }
 
-QCoro::Task<Result<ThreadPage>> Client::threads(QString labelId, QString pageToken, int maxResults)
+QCoro::Task<Result<Mail::LabelCounts>> Client::labelCounts(QString id)
+{
+    const Result<QJsonObject> json = co_await get(u"labels/"_s + id);
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    co_return Mail::LabelCounts{
+        .threadsTotal = (*json)["threadsTotal"_L1].toInt(),
+        .threadsUnread = (*json)["threadsUnread"_L1].toInt(),
+    };
+}
+
+QCoro::Task<Result<ThreadPage>> Client::threads(QStringList labelIds, QString pageToken, int maxResults)
 {
     QUrlQuery query;
-    query.addQueryItem(u"labelIds"_s, labelId);
+    for (const QString &label : std::as_const(labelIds)) {
+        query.addQueryItem(u"labelIds"_s, label);
+    }
+    // The API documents includeSpamTrash as the switch for returning spam and trash threads.
+    if (labelIds.contains(Mail::Labels::Spam) || labelIds.contains(Mail::Labels::Trash)) {
+        query.addQueryItem(u"includeSpamTrash"_s, u"true"_s);
+    }
     query.addQueryItem(u"maxResults"_s, QString::number(maxResults));
     if (!pageToken.isEmpty()) {
         query.addQueryItem(u"pageToken"_s, pageToken);

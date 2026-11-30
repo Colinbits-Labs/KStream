@@ -13,8 +13,6 @@
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
 
-#include <functional>
-
 using namespace Qt::StringLiterals;
 
 namespace KStream::Ui
@@ -23,13 +21,6 @@ namespace
 {
 
 namespace L = Mail::Labels;
-
-enum Role {
-    QueryRole = Qt::UserRole + 1,
-    CountRole,
-    ShowTotalRole,
-    HeaderRole,
-};
 
 class SidebarDelegate : public QStyledItemDelegate
 {
@@ -40,14 +31,14 @@ public:
     {
         QSize size = QStyledItemDelegate::sizeHint(option, index);
         const int padding = option.fontMetrics.height() / 2;
-        size.setHeight(size.height() + (index.data(HeaderRole).toBool() ? padding * 2 : padding));
+        size.setHeight(size.height() + (index.data(Sidebar::HeaderRole).toBool() ? padding * 2 : padding));
         return size;
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         QStyleOptionViewItem opt = option;
-        if (index.data(HeaderRole).toBool()) {
+        if (index.data(Sidebar::HeaderRole).toBool()) {
             initStyleOption(&opt, index);
             painter->save();
             QFont font = opt.font;
@@ -61,7 +52,7 @@ public:
         }
 
         QStyledItemDelegate::paint(painter, opt, index);
-        const int count = index.data(CountRole).toInt();
+        const int count = index.data(Sidebar::CountRole).toInt();
         if (count == 0) {
             return;
         }
@@ -77,7 +68,7 @@ public:
 QStandardItem *makeHeader(const QString &title)
 {
     auto *item = new QStandardItem(title);
-    item->setData(true, HeaderRole);
+    item->setData(true, Sidebar::HeaderRole);
     item->setFlags(Qt::ItemIsEnabled);
     return item;
 }
@@ -110,12 +101,14 @@ Sidebar::Sidebar(ThreadListModel *threads, QWidget *parent)
     });
     connect(threads, &QAbstractItemModel::dataChanged, this, &Sidebar::refreshCounts);
     connect(threads, &QAbstractItemModel::modelReset, this, &Sidebar::refreshCounts);
+    connect(threads, &QAbstractItemModel::rowsInserted, this, &Sidebar::refreshCounts);
 }
 
 void Sidebar::setAccount(const QString &account, const QList<Mail::Label> &labels)
 {
     m_model->clear();
     m_mailboxes.clear();
+    m_labelCounts.clear();
 
     auto *accountHeader = makeHeader(account);
     m_model->appendRow(accountHeader);
@@ -179,23 +172,57 @@ QStandardItem *Sidebar::addMailbox(QStandardItem *parent, const QString &title, 
     return item;
 }
 
+QStringList Sidebar::countedLabelIds() const
+{
+    QStringList ids;
+    forEachMailbox([&](QStandardItem *item) {
+        const QStringList labels = item->data(QueryRole).toStringList();
+        if (!labels.isEmpty()) {
+            ids.append(labels.constLast());
+        }
+    });
+    return ids;
+}
+
+void Sidebar::setLabelCounts(const QHash<QString, Mail::LabelCounts> &counts)
+{
+    m_labelCounts = counts;
+    refreshCounts();
+}
+
 void Sidebar::refreshCounts()
 {
-    std::function<void(QStandardItem *)> visit = [&](QStandardItem *item) {
+    forEachMailbox([&](QStandardItem *item) {
+        const Mail::MailboxQuery query{item->data(QueryRole).toStringList()};
+        // Unread counts on All Mail/Spam/Trash are noise; Gmail hides them too.
+        if (query.requiredLabels.isEmpty() || query.requiredLabels.contains(L::Trash)) {
+            item->setData(0, CountRole);
+            return;
+        }
+        const bool total = item->data(ShowTotalRole).toBool();
+        int count = 0;
+        if (m_labelCounts.isEmpty()) {
+            count = total ? m_threads->count(query) : m_threads->unreadCount(query);
+        } else {
+            const Mail::LabelCounts counts = m_labelCounts.value(query.requiredLabels.constLast());
+            count = total ? counts.threadsTotal : counts.threadsUnread;
+        }
+        item->setData(count, CountRole);
+    });
+}
+
+void Sidebar::forEachMailbox(const std::function<void(QStandardItem *)> &visit) const
+{
+    std::function<void(QStandardItem *)> walk = [&](QStandardItem *item) {
         if (!item->data(HeaderRole).toBool()) {
-            const Mail::MailboxQuery query{item->data(QueryRole).toStringList()};
-            const int count = item->data(ShowTotalRole).toBool() ? m_threads->count(query) : m_threads->unreadCount(query);
-            // Unread counts on All Mail/Spam/Trash are noise; Gmail hides them too.
-            const bool showsCount = !query.requiredLabels.isEmpty() && !query.requiredLabels.contains(L::Trash);
-            item->setData(showsCount ? count : 0, CountRole);
+            visit(item);
         }
         for (int row = 0; row < item->rowCount(); ++row) {
-            visit(item->child(row));
+            walk(item->child(row));
         }
     };
     for (int row = 0; row < m_model->rowCount(); ++row) {
-        visit(m_model->item(row));
+        walk(m_model->item(row));
     }
 }
-
 }

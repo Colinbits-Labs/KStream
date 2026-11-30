@@ -79,9 +79,12 @@ public:
     [[nodiscard]] QCoro::Task<Result<Profile>> profile();
     /// Every label, system and user, as raw Label resources (see parse.h).
     [[nodiscard]] QCoro::Task<Result<QList<QJsonObject>>> labels();
-    /// Threads carrying @p labelId, newest first; an empty @p pageToken asks
-    /// for the first page.
-    [[nodiscard]] QCoro::Task<Result<ThreadPage>> threads(QString labelId, QString pageToken, int maxResults);
+    /// Gmail's thread counts for one label.
+    [[nodiscard]] QCoro::Task<Result<Mail::LabelCounts>> labelCounts(QString id);
+    /// Threads carrying every label in @p labelIds, newest first; no labels
+    /// means All Mail. Spam and trash are only included when asked for by
+    /// label. An empty @p pageToken asks for the first page.
+    [[nodiscard]] QCoro::Task<Result<ThreadPage>> threads(QStringList labelIds, QString pageToken, int maxResults);
     /// One thread with its messages' labels and headers but no bodies, as the
     /// raw Thread resource (see parse.h).
     [[nodiscard]] QCoro::Task<Result<QJsonObject>> thread(QString id);

@@ -12,7 +12,8 @@
 namespace KStream::Ui
 {
 
-/// Every known thread, newest first. Views see a ThreadFilterModel on top.
+/// Every thread loaded so far, from any mailbox, in arrival order. Views see a
+/// ThreadFilterModel on top, which narrows to one mailbox and sorts.
 class ThreadListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -33,6 +34,9 @@ public:
     explicit ThreadListModel(QObject *parent = nullptr);
 
     void setThreads(QList<Mail::Thread> threads);
+    /// Replaces threads that are already loaded and appends the rest.
+    void mergeThreads(const QList<Mail::Thread> &threads);
+    [[nodiscard]] QSet<QString> threadIds() const;
 
     [[nodiscard]] int rowCount(const QModelIndex &parent = {}) const override;
     [[nodiscard]] QVariant data(const QModelIndex &index, int role) const override;
@@ -40,7 +44,7 @@ public:
 
     [[nodiscard]] const Mail::Thread &thread(int row) const;
     [[nodiscard]] QModelIndex indexOf(const QString &threadId) const;
-    /// The thread with @p threadId, or nullptr. Invalidated by setThreads().
+    /// The thread with @p threadId, or nullptr. Invalidated by setThreads() and mergeThreads().
     [[nodiscard]] const Mail::Thread *find(const QString &threadId) const;
 
     /// Adds and removes labels on whole threads, like Gmail's threads.modify.
@@ -53,7 +57,7 @@ private:
     QList<Mail::Thread> m_threads;
 };
 
-/// The threads of one mailbox, narrowed further by the search field.
+/// The threads of one mailbox, newest first, narrowed further by the search field.
 class ThreadFilterModel : public QSortFilterProxyModel
 {
     Q_OBJECT
@@ -62,6 +66,7 @@ public:
     explicit ThreadFilterModel(ThreadListModel *source, QObject *parent = nullptr);
 
     void setQuery(const Mail::MailboxQuery &query);
+    [[nodiscard]] const Mail::MailboxQuery &query() const;
     void setSearchText(const QString &text);
 
     [[nodiscard]] QString threadId(const QModelIndex &proxyIndex) const;
