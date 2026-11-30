@@ -8,6 +8,7 @@
 #include "mail/labels.h"
 #include "readerview.h"
 #include "sidebar.h"
+#include "sync/mailboxloader.h"
 #include "threaddelegate.h"
 #include "threadlistmodel.h"
 #include "welcomepage.h"
@@ -32,8 +33,6 @@
 #include <QWidgetAction>
 
 #include <algorithm>
-#include <ranges>
-#include <vector>
 
 using namespace Qt::StringLiterals;
 
@@ -53,36 +52,8 @@ QHash<QString, QString> readerLabelNames(const QList<Mail::Label> &labels)
     return names;
 }
 
-/// The first page of Inbox threads with their metadata, newest first. The
-/// client is copied so the coroutine never holds a reference across co_await.
-QCoro::Task<Gmail::Result<QList<Mail::Thread>>> newestInboxThreads(Gmail::Client client)
-{
-    constexpr int pageSize = 25;
-    // threads.get costs 10 of the 250 quota units Gmail allows per user per
-    // second, so a whole page at once would be throttled.
-    constexpr int concurrent = 10;
-
-    const Gmail::Result<Gmail::ThreadPage> page = co_await client.threads(L::Inbox, {}, pageSize);
-    if (!page) {
-        co_return std::unexpected(page.error());
-    }
-    QList<Mail::Thread> threads;
-    for (const auto chunk : page->threadIds | std::views::chunk(concurrent)) {
-        // QCoro tasks start eagerly, so the whole chunk is in flight before the first co_await.
-        std::vector<QCoro::Task<Gmail::Result<QJsonObject>>> pending;
-        for (const QString &id : chunk) {
-            pending.push_back(client.thread(id));
-        }
-        for (auto &task : pending) {
-            const Gmail::Result<QJsonObject> thread = co_await std::move(task);
-            if (!thread) {
-                co_return std::unexpected(thread.error());
-            }
-            threads.append(Gmail::parseThread(*thread));
-        }
-    }
-    co_return threads;
-}
+/// Threads per mailbox page; one threads.list call.
+constexpr int MailboxPageSize = 25;
 }
 
 MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
@@ -148,6 +119,9 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
         setCaption(title);
         m_list->setCurrentIndex(m_filter->index(0, 0));
         showCurrentThread();
+        if (isOnline()) {
+            QCoro::connect(loadMailbox(query.requiredLabels, false), this, [] { });
+        }
     });
     connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
         updateActions();
@@ -239,32 +213,56 @@ QCoro::Task<> MainWindow::restoreSession()
 
 QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
 {
-    Gmail::Client &client = m_account->client();
-    const Gmail::Result<QList<QJsonObject>> labels = co_await client.labels();
+    const Gmail::Result<QList<QJsonObject>> labels = co_await m_account->client().labels();
+    // Selects the Inbox, which loads it.
     showMailbox(profile.emailAddress, labels ? Gmail::parseUserLabels(*labels) : QList<Mail::Label>{}, {});
     if (!labels) {
         showWarning(i18nc("@info", "Could not load your labels: %1", labels.error().message));
         co_return;
     }
+    co_await loadCounts();
+}
 
-    const Gmail::Result<QList<Mail::Thread>> inbox = co_await newestInboxThreads(client);
+QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, bool reload)
+{
+    const QString email = m_account->email();
+    const Gmail::Result<QList<Mail::Thread>> threads =
+        co_await Sync::newestThreads(m_account->client(), labelIds, MailboxPageSize, reload ? QSet<QString>{} : m_threads->threadIds());
     // The user may have signed out while the threads were downloading.
-    if (m_account->email() != profile.emailAddress) {
+    if (m_account->email() != email) {
         co_return;
     }
-    if (!inbox) {
-        showWarning(i18nc("@info", "Could not download your Inbox: %1", inbox.error().message));
+    if (!threads) {
+        showWarning(i18nc("@info", "Could not download your mail: %1", threads.error().message));
         co_return;
     }
-    m_threads->setThreads(*inbox);
-    // Until sync lands (#9), say plainly why only part of the mailbox is here.
-    m_banner->setMessageType(KMessageWidget::Information);
-    m_banner->setText(i18ncp("@info",
-                             "Showing your newest Inbox conversation. Downloading the rest of your %2 conversations is not implemented yet.",
-                             "Showing your %1 newest Inbox conversations. Downloading the rest of your %2 conversations is not implemented yet.",
-                             inbox->size(),
-                             profile.threadsTotal));
-    m_banner->animatedShow();
+    m_threads->mergeThreads(*threads);
+}
+
+QCoro::Task<> MainWindow::loadCounts()
+{
+    const QString email = m_account->email();
+    const Gmail::Result<QHash<QString, Mail::LabelCounts>> counts = co_await Sync::labelCounts(m_account->client(), m_sidebar->countedLabelIds());
+    if (m_account->email() != email) {
+        co_return;
+    }
+    if (!counts) {
+        showWarning(i18nc("@info", "Could not load your mailbox counts: %1", counts.error().message));
+        co_return;
+    }
+    m_sidebar->setLabelCounts(*counts);
+}
+
+void MainWindow::refresh()
+{
+    m_banner->animatedHide();
+    QCoro::connect(loadMailbox(m_filter->query().requiredLabels, true), this, [] { });
+    QCoro::connect(loadCounts(), this, [] { });
+}
+
+bool MainWindow::isOnline() const
+{
+    return m_account && m_account->hasSavedSession() && m_pages->currentWidget() == m_mailbox;
 }
 
 void MainWindow::showWarning(const QString &text)
@@ -329,7 +327,7 @@ void MainWindow::setupActions()
     planned(add(u"snooze"_s, i18nc("@action", "Snooze…"), u"chronometer"_s, {Qt::Key_B}));
     planned(KStandardAction::undo(this, [] { }, ac));
     KActionCollection::setDefaultShortcuts(ac->action(KStandardAction::name(KStandardAction::Undo)), {Qt::CTRL | Qt::Key_Z, Qt::Key_Z});
-    planned(KStandardAction::redisplay(this, [] { }, ac));
+    m_refresh = KStandardAction::redisplay(this, &MainWindow::refresh, ac);
     ac->action(u"compose"_s)->setPriority(QAction::NormalPriority);
 
     const auto onSelection = [&](const QString &name,
@@ -425,7 +423,8 @@ void MainWindow::setupActions()
 
 void MainWindow::updateActions()
 {
-    m_signOut->setEnabled(m_account && m_account->hasSavedSession() && m_pages->currentWidget() == m_mailbox);
+    m_signOut->setEnabled(isOnline());
+    m_refresh->setEnabled(isOnline());
     const QStringList ids = selectedThreadIds();
     for (QAction *action : std::as_const(m_selectionActions)) {
         action->setEnabled(!ids.isEmpty());

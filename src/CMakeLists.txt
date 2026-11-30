@@ -13,6 +13,7 @@ target_sources(kstreamcore PRIVATE
     gmail/clientcredentials.cpp gmail/clientcredentials.h
     gmail/error.h
     gmail/parse.cpp gmail/parse.h
+    sync/mailboxloader.cpp sync/mailboxloader.h
     ui/mainwindow.cpp ui/mainwindow.h
     ui/readerview.cpp ui/readerview.h
     ui/sidebar.cpp ui/sidebar.h

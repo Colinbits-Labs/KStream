@@ -44,6 +44,14 @@ struct Label {
     QString name;
 };
 
+/// How many threads carry a label, as Gmail counts them across the mailbox.
+struct LabelCounts {
+    int threadsTotal = 0;
+    int threadsUnread = 0;
+
+    bool operator==(const LabelCounts &) const = default;
+};
+
 /// A Gmail conversation. Gmail labels messages, not threads: a thread's
 /// labels are the union of its messages', so it is unread while any message
 /// carries UNREAD and in the Inbox while any message carries INBOX.

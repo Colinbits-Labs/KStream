@@ -26,6 +26,37 @@ void ThreadListModel::setThreads(QList<Mail::Thread> threads)
     endResetModel();
 }
 
+void ThreadListModel::mergeThreads(const QList<Mail::Thread> &threads)
+{
+    QList<Mail::Thread> added;
+    for (const Mail::Thread &thread : threads) {
+        const QModelIndex idx = indexOf(thread.id);
+        if (!idx.isValid()) {
+            added.append(thread);
+            continue;
+        }
+        m_threads[idx.row()] = thread;
+        Q_EMIT dataChanged(idx, idx);
+    }
+    if (added.isEmpty()) {
+        return;
+    }
+    const auto first = static_cast<int>(m_threads.size());
+    beginInsertRows({}, first, first + static_cast<int>(added.size()) - 1);
+    m_threads.append(added);
+    endInsertRows();
+}
+
+QSet<QString> ThreadListModel::threadIds() const
+{
+    QSet<QString> ids;
+    ids.reserve(m_threads.size());
+    for (const Mail::Thread &thread : m_threads) {
+        ids.insert(thread.id);
+    }
+    return ids;
+}
+
 int ThreadListModel::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : static_cast<int>(m_threads.size());
@@ -139,6 +170,8 @@ ThreadFilterModel::ThreadFilterModel(ThreadListModel *source, QObject *parent)
     setSourceModel(source);
     // Re-filter on label changes so an archived thread leaves the Inbox at once.
     setDynamicSortFilter(true);
+    setSortRole(ThreadListModel::DateRole);
+    sort(0, Qt::DescendingOrder);
 }
 
 void ThreadFilterModel::setQuery(const Mail::MailboxQuery &query)
@@ -149,6 +182,11 @@ void ThreadFilterModel::setQuery(const Mail::MailboxQuery &query)
     beginFilterChange();
     m_query = query;
     endFilterChange(Direction::Rows);
+}
+
+const Mail::MailboxQuery &ThreadFilterModel::query() const
+{
+    return m_query;
 }
 
 void ThreadFilterModel::setSearchText(const QString &text)

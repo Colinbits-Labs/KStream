@@ -65,6 +65,14 @@ private:
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
     QCoro::Task<> openAccount(Gmail::Profile profile);
+    /// Fetches the newest page of the mailbox with @p labelIds into the model;
+    /// unless @p reload, threads that are already loaded are not fetched again.
+    QCoro::Task<> loadMailbox(QStringList labelIds, bool reload);
+    QCoro::Task<> loadCounts();
+    /// Reloads the current mailbox and every count from Gmail.
+    void refresh();
+    /// Signed in and showing a mailbox, rather than the demo or welcome page.
+    [[nodiscard]] bool isOnline() const;
     QCoro::Task<> signOut();
 
     Gmail::Account *m_account;
@@ -82,6 +90,7 @@ private:
     QList<QAction *> m_selectionActions;
     KToggleAction *m_star = nullptr;
     QAction *m_signOut = nullptr;
+    QAction *m_refresh = nullptr;
 };
 
 }

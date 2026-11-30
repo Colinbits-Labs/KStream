@@ -92,6 +92,40 @@ private Q_SLOTS:
         }
     }
 
+    void trashedMessageOnlyHidesItself()
+    {
+        auto thread = makeThread(u"a"_s, {L::Inbox});
+        thread.messages.append(makeThread(u"a"_s, {L::Trash}).messages);
+        QVERIFY(Mail::MailboxQuery{{L::Inbox}}.matches(thread));
+        QVERIFY(Mail::MailboxQuery{{L::Trash}}.matches(thread));
+        QVERIFY(!Mail::MailboxQuery{{L::Inbox}}.matches(makeThread(u"b"_s, {L::Inbox, L::Trash})));
+    }
+
+    void mergeReplacesLoadedThreadsAndAppendsNewOnes()
+    {
+        Ui::ThreadListModel model;
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        model.setThreads({makeThread(u"a"_s, {L::Inbox})});
+        model.mergeThreads({makeThread(u"a"_s, {L::Inbox, L::Starred}), makeThread(u"b"_s, {L::Inbox})});
+        QCOMPARE(model.rowCount(), 2);
+        QVERIFY(model.find(u"a"_s)->hasLabel(L::Starred));
+        QCOMPARE(model.threadIds(), (QSet<QString>{u"a"_s, u"b"_s}));
+    }
+
+    void filterSortsNewestFirst()
+    {
+        auto older = makeThread(u"older"_s, {L::Inbox});
+        auto newer = makeThread(u"newer"_s, {L::Inbox});
+        newer.messages.first().date = older.lastDate().addDays(1);
+        Ui::ThreadListModel model;
+        model.setThreads({older});
+        Ui::ThreadFilterModel inbox(&model);
+        inbox.setQuery({{L::Inbox}});
+        model.mergeThreads({newer});
+        QCOMPARE(inbox.threadId(inbox.index(0, 0)), u"newer"_s);
+        QCOMPARE(inbox.threadId(inbox.index(1, 0)), u"older"_s);
+    }
+
     void searchMatchesSubjectSnippetAndSender()
     {
         Ui::ThreadListModel model;

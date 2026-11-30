@@ -11,7 +11,8 @@ namespace KStream::Mail
 {
 
 /// A sidebar destination as Gmail defines it: the labels a thread must carry.
-/// No labels means All Mail. Spam and trash only appear in their own mailboxes.
+/// No labels means All Mail. Spam and trash messages only appear in their own
+/// mailboxes; the rest of their thread still appears everywhere else.
 struct MailboxQuery {
     QStringList requiredLabels;
 

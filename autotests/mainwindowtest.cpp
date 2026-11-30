@@ -5,10 +5,12 @@
 #include "demo/demomailbox.h"
 #include "mail/labels.h"
 #include "ui/readerview.h"
+#include "ui/sidebar.h"
 #include "ui/threadlistmodel.h"
 
 #include <KActionCollection>
 #include <KLocalizedString>
+#include <KStandardAction>
 #include <KXMLGUIFactory>
 
 #include <QListView>
@@ -79,6 +81,37 @@ private Q_SLOTS:
         QCOMPARE(action(u"next_thread"_s)->shortcut(), QKeySequence(Qt::Key_J));
         QCOMPARE(action(u"go_inbox"_s)->shortcut(), QKeySequence(Qt::Key_G, Qt::Key_I));
         QCOMPARE(action(u"trash"_s)->shortcut(), QKeySequence(Qt::Key_NumberSign));
+    }
+
+    void sidebarShowsGmailCountsOnceLoaded()
+    {
+        Mail::Thread unread{.id = u"a"_s, .subject = {}, .messages = {}};
+        unread.messages.append({.id = u"m"_s, .from = {}, .to = {}, .date = {}, .snippet = {}, .body = {}, .labelIds = {L::Inbox, L::Unread}});
+        Ui::ThreadListModel model;
+        model.setThreads({unread});
+        Ui::Sidebar sidebar(&model);
+        sidebar.setAccount(u"me@example.com"_s, {{u"Label_1"_s, u"Bills"_s}});
+        const QModelIndex inbox = sidebar.model()->index(0, 0, sidebar.model()->index(0, 0));
+        QCOMPARE(inbox.data(Qt::DisplayRole).toString(), u"Inbox"_s);
+        QCOMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 1);
+
+        const QStringList counted = sidebar.countedLabelIds();
+        QCOMPARE(counted.count(L::Inbox), 1);
+        QVERIFY(counted.contains(L::CategorySocial));
+        QVERIFY(counted.contains(u"Label_1"_s));
+
+        sidebar.setLabelCounts({{L::Inbox, {.threadsTotal = 900, .threadsUnread = 42}}});
+        QCOMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 42);
+    }
+
+    void refreshIsInViewMenuButDisabledInDemo()
+    {
+        QAction *refresh = action(KStandardAction::name(KStandardAction::Redisplay));
+        QCOMPARE(refresh->shortcut(), QKeySequence(Qt::Key_F5));
+        QVERIFY(!refresh->isEnabled());
+        auto *view = qobject_cast<QMenu *>(m_window->factory()->container(u"view"_s, m_window.get()));
+        QVERIFY(view);
+        QCOMPARE(view->actions().count(refresh), 1);
     }
 
     void plannedActionsAreDisabled()
