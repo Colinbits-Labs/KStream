@@ -11,6 +11,7 @@
 #include "sync/mailboxloader.h"
 #include "threaddelegate.h"
 #include "threadlistmodel.h"
+#include "threadlistview.h"
 #include "welcomepage.h"
 
 #include <KActionCollection>
@@ -23,10 +24,13 @@
 #include <KToggleAction>
 #include <KXMLGUIFactory>
 
+#include <KBusyIndicatorWidget>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
-#include <QListView>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPointer>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -66,7 +70,10 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     , m_mailbox(new QWidget(m_pages))
     , m_banner(new KMessageWidget(m_mailbox))
     , m_sidebar(new Sidebar(m_threads, this))
-    , m_list(new QListView(this))
+    , m_activityFooter(new QWidget(this))
+    , m_activitySpinner(new KBusyIndicatorWidget(m_activityFooter))
+    , m_activityLabel(new QLabel(m_activityFooter))
+    , m_list(new ThreadListView(this))
     , m_reader(new ReaderView(this))
     , m_splitter(new QSplitter(this))
     , m_search(new QLineEdit(this))
@@ -80,7 +87,27 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    m_splitter->addWidget(m_sidebar);
+    // The footer says what KStream is downloading, so a slow or failing
+    // request is visible rather than an unexplained blank list.
+    const int gap = fontMetrics().height() / 2;
+    auto *footerLayout = new QHBoxLayout(m_activityFooter);
+    footerLayout->setContentsMargins(gap * 2, gap, gap * 2, gap);
+    footerLayout->setSpacing(gap);
+    footerLayout->addWidget(m_activitySpinner);
+    footerLayout->addWidget(m_activityLabel, 1);
+    m_activityLabel->setForegroundRole(QPalette::PlaceholderText);
+    m_activityFooter->setBackgroundRole(QPalette::Window);
+    m_activityFooter->setAutoFillBackground(true);
+    m_activityFooter->setObjectName(u"activityFooter"_s);
+    m_activityFooter->hide();
+    auto *sidebarColumn = new QWidget(this);
+    auto *sidebarLayout = new QVBoxLayout(sidebarColumn);
+    sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->setSpacing(0);
+    sidebarLayout->addWidget(m_sidebar, 1);
+    sidebarLayout->addWidget(m_activityFooter);
+
+    m_splitter->addWidget(sidebarColumn);
     m_splitter->addWidget(m_list);
     m_splitter->addWidget(m_reader);
     m_splitter->setChildrenCollapsible(false);
@@ -116,11 +143,14 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
 
     connect(m_sidebar, &Sidebar::mailboxSelected, this, [this](const Mail::MailboxQuery &query, const QString &title) {
         m_filter->setQuery(query);
+        m_mailboxTitle = title;
         setCaption(title);
         m_list->setCurrentIndex(m_filter->index(0, 0));
         showCurrentThread();
+        updatePlaceholder();
+        updatePaging();
         if (isOnline()) {
-            QCoro::connect(loadMailbox(query.requiredLabels, false), this, [] { });
+            QCoro::connect(loadMailbox(query.requiredLabels, title, Load::Newest), this, [] { });
         }
     });
     connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
@@ -141,8 +171,14 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
             menu->exec(m_list->viewport()->mapToGlobal(pos));
         }
     });
-    connect(m_search, &QLineEdit::textChanged, m_filter, &ThreadFilterModel::setSearchText);
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
+        m_filter->setSearchText(text);
+        updatePlaceholder();
+    });
     connect(m_search, &QLineEdit::returnPressed, m_list, qOverload<>(&QWidget::setFocus));
+    connect(m_filter, &ThreadFilterModel::moreRequested, this, [this] {
+        QCoro::connect(loadMailbox(m_filter->query().requiredLabels, m_mailboxTitle, Load::More), this, [] { });
+    });
     connect(m_welcome, &WelcomePage::signInRequested, this, [this] {
         QCoro::connect(signIn(), this, [] { });
     });
@@ -164,6 +200,7 @@ void MainWindow::start()
 
 void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &labels, QList<Mail::Thread> threads)
 {
+    m_pageTokens.clear();
     m_threads->setThreads(std::move(threads));
     m_reader->setLabelNames(readerLabelNames(labels));
     m_reader->clear();
@@ -172,6 +209,7 @@ void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &l
     m_sidebar->select(Sidebar::Mailbox::Inbox);
     m_list->setFocus();
     updateActions();
+    updateActivity();
 }
 
 void MainWindow::showWelcome(const QString &error)
@@ -185,6 +223,7 @@ void MainWindow::showWelcome(const QString &error)
         m_welcome->setError(error);
     }
     updateActions();
+    updateActivity();
 }
 
 QCoro::Task<> MainWindow::signIn()
@@ -223,31 +262,51 @@ QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
     co_await loadCounts();
 }
 
-QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, bool reload)
+QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load load)
 {
+    const ActivityGuard busy =
+        startActivity(load == Load::More ? i18nc("@info:status", "Loading more of %1…", title) : i18nc("@info:status", "Loading %1…", title), labelIds);
     const QString email = m_account->email();
-    const Gmail::Result<QList<Mail::Thread>> threads =
-        co_await Sync::newestThreads(m_account->client(), labelIds, MailboxPageSize, reload ? QSet<QString>{} : m_threads->threadIds());
+    const QString pageToken = load == Load::More ? m_pageTokens.value(labelIds) : QString();
+    const QSet<QString> loaded = load == Load::Reload ? QSet<QString>{} : m_threads->threadIds();
+    const Gmail::Result<Sync::ThreadPage> page = co_await Sync::threadPage(m_account->client(), labelIds, pageToken, MailboxPageSize, loaded);
     // The user may have signed out while the threads were downloading.
     if (m_account->email() != email) {
         co_return;
     }
-    if (!threads) {
-        showWarning(i18nc("@info", "Could not download your mail: %1", threads.error().message));
+    if (!page) {
+        // Without this the view, still near the end, would ask again at once
+        // and retry in a tight loop. Refresh or reopening the mailbox resumes.
+        if (load == Load::More) {
+            m_pageTokens.remove(labelIds);
+        }
+        const Gmail::Error &error = page.error();
+        showWarning(error.kind == Gmail::Error::Kind::Network ? i18nc("@info", "Cannot reach Gmail to download %1: %2", title, error.message)
+                                                              : i18nc("@info", "Could not download %1: %2", title, error.message),
+                    true);
         co_return;
     }
-    m_threads->mergeThreads(*threads);
+    m_threads->mergeThreads(page->threads);
+    // Coming back to a mailbox lists its newest page again, but scrolling
+    // carries on from the deepest page loaded so far.
+    if (load != Load::Newest || !m_pageTokens.contains(labelIds)) {
+        m_pageTokens.insert(labelIds, page->nextPageToken);
+    }
 }
 
 QCoro::Task<> MainWindow::loadCounts()
 {
+    const ActivityGuard busy = startActivity(i18nc("@info:status", "Updating counts…"));
     const QString email = m_account->email();
     const Gmail::Result<QHash<QString, Mail::LabelCounts>> counts = co_await Sync::labelCounts(m_account->client(), m_sidebar->countedLabelIds());
     if (m_account->email() != email) {
         co_return;
     }
     if (!counts) {
-        showWarning(i18nc("@info", "Could not load your mailbox counts: %1", counts.error().message));
+        const Gmail::Error &error = counts.error();
+        showWarning(error.kind == Gmail::Error::Kind::Network ? i18nc("@info", "Cannot reach Gmail to update the counts: %1", error.message)
+                                                              : i18nc("@info", "Could not update the counts: %1", error.message),
+                    true);
         co_return;
     }
     m_sidebar->setLabelCounts(*counts);
@@ -256,7 +315,8 @@ QCoro::Task<> MainWindow::loadCounts()
 void MainWindow::refresh()
 {
     m_banner->animatedHide();
-    QCoro::connect(loadMailbox(m_filter->query().requiredLabels, true), this, [] { });
+    m_pageTokens.clear();
+    QCoro::connect(loadMailbox(m_filter->query().requiredLabels, m_mailboxTitle, Load::Reload), this, [] { });
     QCoro::connect(loadCounts(), this, [] { });
 }
 
@@ -265,11 +325,84 @@ bool MainWindow::isOnline() const
     return m_account && m_account->hasSavedSession() && m_pages->currentWidget() == m_mailbox;
 }
 
-void MainWindow::showWarning(const QString &text)
+void MainWindow::showWarning(const QString &text, bool retry)
 {
     m_banner->setMessageType(KMessageWidget::Warning);
     m_banner->setText(text);
+    m_banner->removeAction(m_refresh);
+    if (retry) {
+        m_banner->addAction(m_refresh);
+    }
     m_banner->animatedShow();
+}
+
+MainWindow::ActivityGuard MainWindow::startActivity(const QString &description, std::optional<QStringList> mailbox)
+{
+    const quint64 id = m_nextActivityId++;
+    m_activities.append({.id = id, .description = description, .mailbox = std::move(mailbox)});
+    updateActivity();
+    // The guard can outlive the window when a coroutine finishes after it closed.
+    return ActivityGuard([self = QPointer(this), id] {
+        if (!self) {
+            return;
+        }
+        self->m_activities.removeIf([id](const Activity &activity) {
+            return activity.id == id;
+        });
+        if (self->m_activities.isEmpty()) {
+            self->m_lastUpdated = QDateTime::currentDateTime();
+        }
+        self->updateActivity();
+    });
+}
+
+void MainWindow::updateActivity()
+{
+    m_activityFooter->setVisible(isOnline());
+    const bool busy = !m_activities.isEmpty();
+    m_activitySpinner->setVisible(busy);
+    if (busy) {
+        m_activityLabel->setText(m_activities.constLast().description);
+    } else if (m_lastUpdated.isValid()) {
+        m_activityLabel->setText(i18nc("@info:status time of the last download", "Updated %1", QLocale().toString(m_lastUpdated.time(), QLocale::ShortFormat)));
+    } else {
+        m_activityLabel->clear();
+    }
+    updatePlaceholder();
+    updatePaging();
+}
+
+bool MainWindow::isLoadingCurrentMailbox() const
+{
+    const QStringList current = m_filter->query().requiredLabels;
+    return std::ranges::any_of(m_activities, [&](const Activity &activity) {
+        return activity.mailbox == current;
+    });
+}
+
+void MainWindow::updatePaging()
+{
+    const bool more = isOnline() && !isLoadingCurrentMailbox() && !m_pageTokens.value(m_filter->query().requiredLabels).isEmpty();
+    if (more == m_filter->canFetchMore({})) {
+        return;
+    }
+    m_filter->setCanFetchMore(more);
+    // The view checks on scroll and layout; when the user is already near the
+    // end, neither may happen again, so check now.
+    if (more) {
+        m_list->fetchMoreIfNearEnd();
+    }
+}
+
+void MainWindow::updatePlaceholder()
+{
+    if (isLoadingCurrentMailbox()) {
+        m_list->setPlaceholderText(i18nc("@info:placeholder", "Loading conversations…"));
+    } else if (!m_search->text().trimmed().isEmpty()) {
+        m_list->setPlaceholderText(i18nc("@info:placeholder", "No conversations match “%1”", m_search->text().trimmed()));
+    } else {
+        m_list->setPlaceholderText(i18nc("@info:placeholder", "No conversations in %1", m_mailboxTitle));
+    }
 }
 
 QCoro::Task<> MainWindow::signOut()
@@ -279,7 +412,7 @@ QCoro::Task<> MainWindow::signOut()
     showWelcome();
 }
 
-QListView *MainWindow::threadList() const
+ThreadListView *MainWindow::threadList() const
 {
     return m_list;
 }

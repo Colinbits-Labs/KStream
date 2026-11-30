@@ -58,6 +58,9 @@ private:
 };
 
 /// The threads of one mailbox, newest first, narrowed further by the search field.
+///
+/// Views page through the mailbox with Qt's canFetchMore()/fetchMore(); the
+/// model only relays the request as moreRequested(), so it does no network I/O.
 class ThreadFilterModel : public QSortFilterProxyModel
 {
     Q_OBJECT
@@ -71,6 +74,15 @@ public:
 
     [[nodiscard]] QString threadId(const QModelIndex &proxyIndex) const;
 
+    /// Whether the mailbox has more pages that are not being loaded already.
+    void setCanFetchMore(bool canFetchMore);
+    [[nodiscard]] bool canFetchMore(const QModelIndex &parent) const override;
+    void fetchMore(const QModelIndex &parent) override;
+
+Q_SIGNALS:
+    /// The view reached the end of the loaded threads.
+    void moreRequested();
+
 protected:
     [[nodiscard]] bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
 
@@ -78,6 +90,7 @@ private:
     ThreadListModel *m_threads;
     Mail::MailboxQuery m_query;
     QString m_search;
+    bool m_canFetchMore = false;
 };
 
 }

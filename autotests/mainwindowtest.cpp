@@ -7,14 +7,16 @@
 #include "ui/readerview.h"
 #include "ui/sidebar.h"
 #include "ui/threadlistmodel.h"
+#include "ui/threadlistview.h"
 
 #include <KActionCollection>
 #include <KLocalizedString>
 #include <KStandardAction>
 #include <KXMLGUIFactory>
 
-#include <QListView>
+#include <QLineEdit>
 #include <QMenu>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
 
@@ -127,6 +129,56 @@ private Q_SLOTS:
         auto *view = qobject_cast<QMenu *>(m_window->factory()->container(u"view"_s, m_window.get()));
         QVERIFY(view);
         QCOMPARE(view->actions().count(refresh), 1);
+    }
+
+    void emptyMailboxSaysSo()
+    {
+        action(u"go_drafts"_s)->trigger();
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 0);
+        QCOMPARE(m_window->threadList()->placeholderText(), u"No conversations in Drafts"_s);
+    }
+
+    void searchWithoutHitsSaysSo()
+    {
+        auto *search = m_window->findChild<QLineEdit *>();
+        QVERIFY(search);
+        search->setText(u"zzzz"_s);
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 0);
+        QCOMPARE(m_window->threadList()->placeholderText(), u"No conversations match “zzzz”"_s);
+    }
+
+    void listFetchesMoreAScreenBeforeTheEnd()
+    {
+        Ui::ThreadListModel threads;
+        threads.setThreads(Demo::generate(60, QDateTime::currentDateTime()).threads);
+        Ui::ThreadFilterModel filter(&threads);
+        const int rows = filter.rowCount();
+        QVERIFY(rows > 40);
+        Ui::ThreadListView view;
+        view.setModel(&filter);
+        view.setUniformItemSizes(true);
+        view.resize(300, view.sizeHintForRow(0) * 10);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QSignalSpy requested(&filter, &Ui::ThreadFilterModel::moreRequested);
+        filter.setCanFetchMore(true);
+
+        view.scrollTo(filter.index(rows / 2, 0), QAbstractItemView::PositionAtBottom);
+        QCOMPARE(requested.count(), 0);
+        view.scrollTo(filter.index(rows - 4, 0), QAbstractItemView::PositionAtBottom);
+        QVERIFY(requested.count() > 0);
+    }
+
+    void demoNeverPages()
+    {
+        QVERIFY(!m_window->threadList()->model()->canFetchMore({}));
+    }
+
+    void activityFooterIsHiddenInDemo()
+    {
+        auto *footer = m_window->findChild<QWidget *>(u"activityFooter"_s);
+        QVERIFY(footer);
+        QVERIFY(!footer->isVisible());
     }
 
     void plannedActionsAreDisabled()

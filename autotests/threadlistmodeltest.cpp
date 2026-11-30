@@ -7,6 +7,7 @@
 #include "ui/threaddelegate.h"
 
 #include <QAbstractItemModelTester>
+#include <QSignalSpy>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -141,6 +142,22 @@ private Q_SLOTS:
         QCOMPARE(filter.rowCount(), 2);
         filter.setSearchText(u"  "_s);
         QCOMPARE(filter.rowCount(), 2);
+    }
+
+    void fetchMoreOnlyRequestsWhenAllowed()
+    {
+        Ui::ThreadListModel model;
+        Ui::ThreadFilterModel filter(&model);
+        QSignalSpy requested(&filter, &Ui::ThreadFilterModel::moreRequested);
+
+        QVERIFY(!filter.canFetchMore({}));
+        filter.fetchMore({});
+        QCOMPARE(requested.count(), 0);
+
+        filter.setCanFetchMore(true);
+        QVERIFY(filter.canFetchMore({}));
+        filter.fetchMore({});
+        QCOMPARE(requested.count(), 1);
     }
 
     void demoMailboxIsDeterministic()

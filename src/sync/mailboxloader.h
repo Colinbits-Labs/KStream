@@ -16,10 +16,18 @@
 namespace KStream::Sync
 {
 
-/// The newest @p count threads carrying every label in @p labelIds (none
-/// means All Mail), newest first. Threads whose ids are in @p loaded are
-/// listed but not fetched again, so they are missing from the result.
-[[nodiscard]] QCoro::Task<Gmail::Result<QList<Mail::Thread>>> newestThreads(Gmail::Client client, QStringList labelIds, int count, QSet<QString> loaded);
+/// One page of a mailbox, newest first.
+struct ThreadPage {
+    QList<Mail::Thread> threads;
+    /// Where the next page starts; empty on the last page.
+    QString nextPageToken;
+};
+
+/// Up to @p count threads carrying every label in @p labelIds (none means All
+/// Mail), starting at @p pageToken (empty for the newest). Threads whose ids
+/// are in @p loaded are listed but not fetched again, so they are missing
+/// from the result.
+[[nodiscard]] QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringList labelIds, QString pageToken, int count, QSet<QString> loaded);
 
 /// Gmail's thread counts for each of @p labelIds.
 [[nodiscard]] QCoro::Task<Gmail::Result<QHash<QString, Mail::LabelCounts>>> labelCounts(Gmail::Client client, QStringList labelIds);
