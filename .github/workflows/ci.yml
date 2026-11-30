@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 Colin Wood
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR makes the running check obsolete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.preset }}
+    runs-on: ubuntu-latest
+    # Arch ships the same Qt 6 / KF6 versions developers build against.
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: dev
+            test: true
+          - preset: asan
+            test: true
+          - preset: lint
+            packages: clang clazy
+    env:
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      # Before checkout, so actions/checkout makes a real git repository for the format check.
+      - name: Install dependencies
+        run: >
+          pacman -Syu --noconfirm --needed
+          git gcc ccache cmake ninja extra-cmake-modules
+          qt6-base qt6-networkauth qt6-httpserver qtkeychain-qt6 qcoro
+          kxmlgui kconfigwidgets ki18n kcrash kiconthemes kmime
+          ${{ matrix.packages }}
+
+      - uses: actions/checkout@v4
+
+      # github.workspace is the host path in container jobs, so take the
+      # container's own path from the environment.
+      - name: Point ccache at the workspace
+        run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.preset }}-
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      # The lint preset turns clang-tidy and clazy warnings into errors.
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        if: matrix.test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: Check formatting
+        if: matrix.preset == 'lint'
+        run: |
+          cmake --build --preset lint --target clang-format
+          git diff --exit-code
