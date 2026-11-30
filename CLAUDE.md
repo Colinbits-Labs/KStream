@@ -111,6 +111,11 @@ milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
 - A commit for a story names its issue at the end of the subject, e.g.
   `Load each mailbox from Gmail (#48)`, so `git log --oneline` maps to the
   board. Subjects stay within 50 characters including the number.
+- `main` is protected: every change lands through a PR that passes the
+  `dev`, `asan` and `lint` checks and is squash-merged; GitHub deletes the
+  branch afterwards. Keep one commit per story so the squash keeps its body.
+  GitHub appends the PR number to the squashed subject; trim it in the merge
+  dialog when the subject would pass 50 characters.
 
 ## Google OAuth client
 
