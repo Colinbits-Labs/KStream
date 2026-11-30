@@ -46,6 +46,12 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      # The checkout belongs to the runner user but the container runs as root,
+      # and actions/checkout only trusts it in a temporary config, so later git
+      # commands would see no repository.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       # github.workspace is the host path in container jobs, so take the
       # container's own path from the environment.
       - name: Point ccache at the workspace
