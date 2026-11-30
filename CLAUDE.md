@@ -80,6 +80,29 @@ tests link the real code.
 - The repo is public: demo data and tests use fictional names and
   `.example` domains, never real companies or people.
 
+## Workflow: board, backlog, finish first
+
+Work is planned on the GitHub Project board (https://github.com/users/cwood/projects/3, project number 3): epics per
+milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
+
+- Work one story at a time, from the current sprint's **Ready** column. Move
+  it to In Progress when starting and In Review when its PR/commit is up.
+- **Finish the current story first.** Anything discovered along the way that
+  is not needed for the story's acceptance criteria (a bug elsewhere, a nicer
+  UI idea, a refactor, a missing feature) becomes a **backlog issue**, not a
+  scope expansion. The owner reviews the backlog later and decides.
+- Creating a backlog issue: `gh issue create --repo cwood/KStream` with a
+  `type:` label, an `area:` label and the matching milestone (or `Polish`), a
+  short why plus an acceptance-criteria checklist, then
+  `gh project item-add 3 --owner cwood --url <issue-url>`; it lands
+  in Backlog. Mention every issue you filed in your end-of-task summary.
+- Small fixes that are required for the current story's acceptance criteria
+  are part of the story, not backlog items.
+- Moving a card: `gh project item-list 3 --owner cwood --format json` gives
+  item ids; `gh project item-edit` with the Status field id and option id
+  (`gh project field-list 3 --owner cwood --format json`) sets the column.
+  Close the issue (`Closes #N` in the commit) when its criteria are met.
+
 ## Google OAuth client
 
 Sign-in uses a Google Cloud "Desktop app" OAuth client (loopback redirect +
