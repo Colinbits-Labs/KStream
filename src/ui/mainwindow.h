@@ -32,6 +32,7 @@ namespace KStream::Ui
 {
 
 class MailboxBanner;
+class NewMailNotifier;
 class ReaderView;
 class Sidebar;
 class ThreadFilterModel;
@@ -118,6 +119,8 @@ private:
     QCoro::Task<> reloadAfterExpiredHistory();
     /// Drops every loaded thread and reloads the current mailbox and counts.
     void reloadEverything();
+    /// Raises the window on the Inbox, with @p threadId selected if given.
+    void openFromNotification(const QString &threadId, const QString &activationToken);
     /// Reloads the current mailbox and every count from Gmail.
     void refresh();
     /// Signed in and showing a mailbox, rather than the demo or welcome page.
@@ -154,6 +157,7 @@ private:
     /// Where the next live update starts; empty when signed out.
     QString m_historyId;
     QTimer *m_pollTimer;
+    NewMailNotifier *m_notifier;
     /// Polls that failed in a row; one failure alone is not worth a warning.
     int m_pollFailures = 0;
 };

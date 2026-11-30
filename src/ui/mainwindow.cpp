@@ -7,6 +7,7 @@
 #include "gmail/parse.h"
 #include "mail/labels.h"
 #include "mailboxbanner.h"
+#include "newmailnotifier.h"
 #include "readerview.h"
 #include "sidebar.h"
 #include "sync/historysync.h"
@@ -24,6 +25,7 @@
 #include <KSharedConfig>
 #include <KStandardAction>
 #include <KToggleAction>
+#include <KWindowSystem>
 #include <KXMLGUIFactory>
 
 #include <KBusyIndicatorWidget>
@@ -88,7 +90,15 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     , m_splitter(new QSplitter(this))
     , m_search(new QLineEdit(this))
     , m_pollTimer(new QTimer(this))
+    , m_notifier(new NewMailNotifier(m_threads, this))
 {
+    // Mail that lands while the user is looking at KStream needs no popup.
+    connect(this, &MainWindow::mailArrived, this, [this](const QList<Gmail::HistoryMessage> &messages) {
+        if (!isActiveWindow()) {
+            m_notifier->notify(messages);
+        }
+    });
+    connect(m_notifier, &NewMailNotifier::openRequested, this, &MainWindow::openFromNotification);
     // Single shot and restarted after each poll, so polls never overlap.
     m_pollTimer->setSingleShot(true);
     connect(m_pollTimer, &QTimer::timeout, this, [this] {
@@ -434,6 +444,27 @@ void MainWindow::reloadEverything()
     m_threads->setThreads({});
     showCurrentThread();
     refresh();
+}
+
+void MainWindow::openFromNotification(const QString &threadId, const QString &activationToken)
+{
+    // Wayland only lets a window raise itself with the token from the click.
+    if (!activationToken.isEmpty()) {
+        KWindowSystem::setCurrentXdgActivationToken(activationToken);
+    }
+    if (isMinimized()) {
+        showNormal();
+    }
+    show();
+    raise();
+    KWindowSystem::activateWindow(windowHandle());
+
+    m_sidebar->select(Sidebar::Mailbox::Inbox);
+    const QModelIndex thread = m_filter->mapFromSource(m_threads->indexOf(threadId));
+    if (thread.isValid()) {
+        m_list->setCurrentIndex(thread);
+        m_list->scrollTo(thread);
+    }
 }
 
 bool MainWindow::isOnline() const

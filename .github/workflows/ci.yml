@@ -41,7 +41,7 @@ jobs:
           pacman -Syu --noconfirm --needed
           git gcc ccache cmake ninja extra-cmake-modules
           qt6-base qt6-networkauth qt6-httpserver qtkeychain-qt6 qcoro
-          kxmlgui kconfigwidgets ki18n kcrash kiconthemes kmime
+          kxmlgui kconfigwidgets ki18n kcrash kiconthemes kmime knotifications kwindowsystem
           ${{ matrix.packages }}
 
       - uses: actions/checkout@v4
