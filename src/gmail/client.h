@@ -8,6 +8,7 @@
 
 #include <QCoroTask>
 #include <QJsonObject>
+#include <QStringList>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -32,6 +33,33 @@ struct Profile {
     QString historyId;
 };
 
+/// One page of threads.list: ids only, newest first.
+struct ThreadPage {
+    QStringList threadIds;
+    /// Empty on the last page.
+    QString nextPageToken;
+};
+
+/// A message named by a history record. For label changes, labelIds are the
+/// labels added or removed, not the message's full set.
+struct HistoryMessage {
+    QString id;
+    QString threadId;
+    QStringList labelIds;
+};
+
+/// One page of history.list, flattened across its records in order.
+struct HistoryPage {
+    QList<HistoryMessage> messagesAdded;
+    QList<HistoryMessage> messagesDeleted;
+    QList<HistoryMessage> labelsAdded;
+    QList<HistoryMessage> labelsRemoved;
+    /// The mailbox's current historyId, to start the next sync from.
+    QString historyId;
+    /// Empty on the last page.
+    QString nextPageToken;
+};
+
 /// Calls the Gmail REST API for the signed-in user.
 class Client
 {
@@ -49,9 +77,17 @@ public:
     [[nodiscard]] QCoro::Task<Result<QJsonObject>> get(QString path, QUrlQuery query = {});
 
     [[nodiscard]] QCoro::Task<Result<Profile>> profile();
-    /// The user's own labels (type "user"), sorted by name. System labels are
-    /// fixed and live in mail/labels.h.
-    [[nodiscard]] QCoro::Task<Result<QList<Mail::Label>>> userLabels();
+    /// Every label, system and user, as raw Label resources (see parse.h).
+    [[nodiscard]] QCoro::Task<Result<QList<QJsonObject>>> labels();
+    /// Threads carrying @p labelId, newest first; an empty @p pageToken asks
+    /// for the first page.
+    [[nodiscard]] QCoro::Task<Result<ThreadPage>> threads(QString labelId, QString pageToken, int maxResults);
+    /// One thread with its messages' labels and headers but no bodies, as the
+    /// raw Thread resource (see parse.h).
+    [[nodiscard]] QCoro::Task<Result<QJsonObject>> thread(QString id);
+    /// Mailbox changes since @p startHistoryId. Fails with Error::Kind::NotFound
+    /// once Gmail has expired that id, which calls for a full resync.
+    [[nodiscard]] QCoro::Task<Result<HistoryPage>> history(QString startHistoryId, QString pageToken);
 
 private:
     QNetworkAccessManager *m_network;

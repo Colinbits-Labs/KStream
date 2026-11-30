@@ -29,7 +29,13 @@ struct Message {
     QDateTime date;
     QString snippet;
     QString body;
-    bool unread = false;
+    QSet<QString> labelIds;
+    bool hasAttachment = false;
+
+    [[nodiscard]] bool hasLabel(const QString &labelId) const
+    {
+        return labelIds.contains(labelId);
+    }
 };
 
 /// A user-created Gmail label. System labels are the ids in labels.h.
@@ -38,19 +44,17 @@ struct Label {
     QString name;
 };
 
-/// A Gmail conversation. Like the API, thread state is the union of its
-/// messages' labels: a thread is unread while any message carries UNREAD.
+/// A Gmail conversation. Gmail labels messages, not threads: a thread's
+/// labels are the union of its messages', so it is unread while any message
+/// carries UNREAD and in the Inbox while any message carries INBOX.
 struct Thread {
     QString id;
     QString subject;
     QList<Message> messages;
-    QSet<QString> labelIds;
-    bool hasAttachment = false;
 
-    [[nodiscard]] bool hasLabel(const QString &labelId) const
-    {
-        return labelIds.contains(labelId);
-    }
+    [[nodiscard]] QSet<QString> labelIds() const;
+    [[nodiscard]] bool hasLabel(const QString &labelId) const;
+    [[nodiscard]] bool hasAttachment() const;
 
     [[nodiscard]] QDateTime lastDate() const
     {

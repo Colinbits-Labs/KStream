@@ -4,6 +4,7 @@
 #include "mainwindow.h"
 
 #include "gmail/account.h"
+#include "gmail/parse.h"
 #include "mail/labels.h"
 #include "readerview.h"
 #include "sidebar.h"
@@ -31,6 +32,8 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <ranges>
+#include <vector>
 
 using namespace Qt::StringLiterals;
 
@@ -50,6 +53,36 @@ QHash<QString, QString> readerLabelNames(const QList<Mail::Label> &labels)
     return names;
 }
 
+/// The first page of Inbox threads with their metadata, newest first. The
+/// client is copied so the coroutine never holds a reference across co_await.
+QCoro::Task<Gmail::Result<QList<Mail::Thread>>> newestInboxThreads(Gmail::Client client)
+{
+    constexpr int pageSize = 25;
+    // threads.get costs 10 of the 250 quota units Gmail allows per user per
+    // second, so a whole page at once would be throttled.
+    constexpr int concurrent = 10;
+
+    const Gmail::Result<Gmail::ThreadPage> page = co_await client.threads(L::Inbox, {}, pageSize);
+    if (!page) {
+        co_return std::unexpected(page.error());
+    }
+    QList<Mail::Thread> threads;
+    for (const auto chunk : page->threadIds | std::views::chunk(concurrent)) {
+        // QCoro tasks start eagerly, so the whole chunk is in flight before the first co_await.
+        std::vector<QCoro::Task<Gmail::Result<QJsonObject>>> pending;
+        for (const QString &id : chunk) {
+            pending.push_back(client.thread(id));
+        }
+        for (auto &task : pending) {
+            const Gmail::Result<QJsonObject> thread = co_await std::move(task);
+            if (!thread) {
+                co_return std::unexpected(thread.error());
+            }
+            threads.append(Gmail::parseThread(*thread));
+        }
+    }
+    co_return threads;
+}
 }
 
 MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
@@ -206,20 +239,38 @@ QCoro::Task<> MainWindow::restoreSession()
 
 QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
 {
-    const Gmail::Result<QList<Mail::Label>> labels = co_await m_account->client().userLabels();
-    showMailbox(profile.emailAddress, labels.value_or(QList<Mail::Label>{}), {});
+    Gmail::Client &client = m_account->client();
+    const Gmail::Result<QList<QJsonObject>> labels = co_await client.labels();
+    showMailbox(profile.emailAddress, labels ? Gmail::parseUserLabels(*labels) : QList<Mail::Label>{}, {});
     if (!labels) {
-        m_banner->setMessageType(KMessageWidget::Warning);
-        m_banner->setText(i18nc("@info", "Could not load your labels: %1", labels.error().message));
-    } else {
-        // Until sync lands (milestone 2), say plainly why the list is empty.
-        m_banner->setMessageType(KMessageWidget::Information);
-        m_banner->setText(i18ncp("@info",
-                                 "Signed in as %2. Your mailbox has %1 conversation; downloading mail is not implemented yet.",
-                                 "Signed in as %2. Your mailbox has %1 conversations; downloading mail is not implemented yet.",
-                                 profile.threadsTotal,
-                                 profile.emailAddress));
+        showWarning(i18nc("@info", "Could not load your labels: %1", labels.error().message));
+        co_return;
     }
+
+    const Gmail::Result<QList<Mail::Thread>> inbox = co_await newestInboxThreads(client);
+    // The user may have signed out while the threads were downloading.
+    if (m_account->email() != profile.emailAddress) {
+        co_return;
+    }
+    if (!inbox) {
+        showWarning(i18nc("@info", "Could not download your Inbox: %1", inbox.error().message));
+        co_return;
+    }
+    m_threads->setThreads(*inbox);
+    // Until sync lands (#9), say plainly why only part of the mailbox is here.
+    m_banner->setMessageType(KMessageWidget::Information);
+    m_banner->setText(i18ncp("@info",
+                             "Showing your newest Inbox conversation. Downloading the rest of your %2 conversations is not implemented yet.",
+                             "Showing your %1 newest Inbox conversations. Downloading the rest of your %2 conversations is not implemented yet.",
+                             inbox->size(),
+                             profile.threadsTotal));
+    m_banner->animatedShow();
+}
+
+void MainWindow::showWarning(const QString &text)
+{
+    m_banner->setMessageType(KMessageWidget::Warning);
+    m_banner->setText(text);
     m_banner->animatedShow();
 }
 

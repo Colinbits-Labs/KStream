@@ -17,7 +17,7 @@ in commit bodies, and prefer the boring, idiomatic KDE way over clever code.
   KStandardAction, KHamburgerMenu, KCommandBar (automatic via KXmlGuiWindow),
   KConfig, KNotification, KStatusNotifierItem, KI18n (`i18n()` for every UI string).
 - Planned: QCoro (coroutines over QNetworkReply), QtNetworkAuth (Google OAuth),
-  QtKeychain (tokens), QtSql/SQLite (cache), KMime + mimetreeparser (MIME,
+  QtKeychain (tokens), KMime + mimetreeparser (MIME,
   attachments, PGP/S-MIME), KPimTextEdit + KIdentityManagement (composer),
   QtWebEngine (HTML reader). No Akonadi, ever: messagelib/KMail libraries that
   pull in Akonadi are off limits.
@@ -29,8 +29,7 @@ src/mail/    Gmail domain types: Thread, Message, Label ids. No Qt Widgets.
 src/demo/    Deterministic demo mailbox (`--demo`, screenshots, tests).
 src/gmail/   Account (OAuth sign-in, keyring), REST Client, client credentials.
 src/ui/      Main window, models, delegates, reader, kstreamui.rc.
-src/sync/    (M2) history.list incremental sync, quota/backoff.
-src/store/   (M2) SQLite cache + migrations.
+src/sync/    (M2) Live updates: history.list polling, quota/backoff.
 src/mime/    (M3) KMime/mimetreeparser glue.
 autotests/   Qt Test, one executable per unit, run by ctest.
 ```
@@ -44,6 +43,10 @@ tests link the real code.
   star is `STARRED`, archive removes `INBOX`, trash adds `TRASH`. Mutations go
   through `ThreadListModel::modifyLabels(add, remove)`, mirroring
   `threads.modify`, so the M2 API path drops in behind it.
+- Labels belong to messages, as in the API; a thread's labels are the union of
+  its messages' labels, and `threads.modify` changes every message.
+- Online only: mail is loaded from the Gmail API on demand and nothing is
+  cached on disk. A local cache and offline mode are deferred (#8, #13).
 - "All Mail" is every thread without `SPAM`/`TRASH`; it is not a label.
 - Inbox categories are `INBOX` + `CATEGORY_*`.
 
@@ -135,15 +138,17 @@ Visual changes need a screenshot under Breeze Light and Breeze Dark (point
 - License: GPL-3.0-or-later (`LICENSES/`), compatible with the KDE PIM libraries
   we will link (mimetreeparser pulls in GPL libkleo).
 - Prior art: github.com/jsnjack/mailbox (Go/GTK, MIT). Its `internal/syncer`,
-  `internal/gmailapi`, `internal/store` and `internal/emailhtml` are the spec
-  for M2/M3; ported files keep its MIT copyright notice.
+  `internal/gmailapi` and `internal/emailhtml` are references for M2/M3, not
+  specs to port line by line: prefer a clean design. Ported files keep its MIT
+  copyright notice.
 - Mimestream is the UX reference only: never copy its name, icons or artwork.
 - KDE HIG: https://develop.kde.org/hig/
 
 ## Milestones
 
 1. Skeleton: three-pane window, menus, toolbar, context menus, shortcuts, demo data.
-2. Google sign-in (done), initial + incremental sync, SQLite cache.
+2. Google sign-in (done), Gmail client calls, per-mailbox loading, paging,
+   live updates and new-mail notifications.
 3. Secure HTML reader (WebEngine, custom scheme, CSP, proxied images), attachments.
 4. Actions: archive/label/star/read/snooze/undo against the API.
 5. Compose, reply, forward, drafts.

@@ -11,7 +11,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 
-#include <algorithm>
+#include <array>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -28,6 +28,38 @@ namespace
 {
 
 constexpr int Unauthorized = 401;
+constexpr int NotFound = 404;
+
+/// Everything list rows, the reader and replies need; the rest of the
+/// message is only fetched when it is opened.
+constexpr std::array metadataHeaders{"From", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References"};
+
+QStringList strings(const QJsonValue &array)
+{
+    QStringList list;
+    const QJsonArray values = array.toArray();
+    for (const auto &value : values) {
+        list.append(value.toString());
+    }
+    return list;
+}
+
+/// history.list wraps each message as {"message": {...}, "labelIds": [...]}.
+QList<HistoryMessage> historyMessages(const QJsonValue &records)
+{
+    QList<HistoryMessage> list;
+    const QJsonArray array = records.toArray();
+    for (const auto &record : array) {
+        const QJsonObject message = record["message"_L1].toObject();
+        const QJsonValue changed = record["labelIds"_L1];
+        list.append({
+            .id = message["id"_L1].toString(),
+            .threadId = message["threadId"_L1].toString(),
+            .labelIds = strings(changed.isUndefined() ? message["labelIds"_L1] : changed),
+        });
+    }
+    return list;
+}
 
 /// Google's error bodies look like {"error": {"code": 403, "message": "..."}}.
 QString apiErrorMessage(const QByteArray &body, int status)
@@ -75,7 +107,7 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query)
             co_return std::unexpected(Error{.kind = Error::Kind::Network, .message = reply->errorString()});
         }
         if (status >= 400) {
-            const auto kind = status == Unauthorized ? Error::Kind::Auth : Error::Kind::Api;
+            const auto kind = status == Unauthorized ? Error::Kind::Auth : status == NotFound ? Error::Kind::NotFound : Error::Kind::Api;
             co_return std::unexpected(Error{.kind = kind, .message = apiErrorMessage(body, status)});
         }
         co_return QJsonDocument::fromJson(body).object();
@@ -99,24 +131,77 @@ QCoro::Task<Result<Profile>> Client::profile()
     };
 }
 
-QCoro::Task<Result<QList<Mail::Label>>> Client::userLabels()
+QCoro::Task<Result<QList<QJsonObject>>> Client::labels()
 {
     const Result<QJsonObject> json = co_await get(u"labels"_s);
     if (!json) {
         co_return std::unexpected(json.error());
     }
-    QList<Mail::Label> labels;
+    QList<QJsonObject> labels;
     const QJsonArray all = (*json)["labels"_L1].toArray();
-    for (const auto &value : all) {
-        const QJsonObject label = value.toObject();
-        if (label["type"_L1].toString() == "user"_L1) {
-            labels.append({.id = label["id"_L1].toString(), .name = label["name"_L1].toString()});
-        }
+    for (const auto &label : all) {
+        labels.append(label.toObject());
     }
-    std::ranges::sort(labels, [](const Mail::Label &a, const Mail::Label &b) {
-        return QString::localeAwareCompare(a.name, b.name) < 0;
-    });
     co_return labels;
 }
 
+QCoro::Task<Result<ThreadPage>> Client::threads(QString labelId, QString pageToken, int maxResults)
+{
+    QUrlQuery query;
+    query.addQueryItem(u"labelIds"_s, labelId);
+    query.addQueryItem(u"maxResults"_s, QString::number(maxResults));
+    if (!pageToken.isEmpty()) {
+        query.addQueryItem(u"pageToken"_s, pageToken);
+    }
+    const Result<QJsonObject> json = co_await get(u"threads"_s, query);
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    ThreadPage page{.threadIds = {}, .nextPageToken = (*json)["nextPageToken"_L1].toString()};
+    // An empty mailbox omits the "threads" key entirely.
+    const QJsonArray threads = (*json)["threads"_L1].toArray();
+    for (const auto &thread : threads) {
+        page.threadIds.append(thread["id"_L1].toString());
+    }
+    co_return page;
+}
+
+QCoro::Task<Result<QJsonObject>> Client::thread(QString id)
+{
+    QUrlQuery query;
+    query.addQueryItem(u"format"_s, u"metadata"_s);
+    for (const char *name : metadataHeaders) {
+        query.addQueryItem(u"metadataHeaders"_s, QString::fromLatin1(name));
+    }
+    co_return co_await get(u"threads/"_s + id, query);
+}
+
+QCoro::Task<Result<HistoryPage>> Client::history(QString startHistoryId, QString pageToken)
+{
+    QUrlQuery query;
+    query.addQueryItem(u"startHistoryId"_s, startHistoryId);
+    if (!pageToken.isEmpty()) {
+        query.addQueryItem(u"pageToken"_s, pageToken);
+    }
+    const Result<QJsonObject> json = co_await get(u"history"_s, query);
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    HistoryPage page{
+        .messagesAdded = {},
+        .messagesDeleted = {},
+        .labelsAdded = {},
+        .labelsRemoved = {},
+        .historyId = (*json)["historyId"_L1].toString(),
+        .nextPageToken = (*json)["nextPageToken"_L1].toString(),
+    };
+    const QJsonArray records = (*json)["history"_L1].toArray();
+    for (const auto &record : records) {
+        page.messagesAdded.append(historyMessages(record["messagesAdded"_L1]));
+        page.messagesDeleted.append(historyMessages(record["messagesDeleted"_L1]));
+        page.labelsAdded.append(historyMessages(record["labelsAdded"_L1]));
+        page.labelsRemoved.append(historyMessages(record["labelsRemoved"_L1]));
+    }
+    co_return page;
+}
 }
