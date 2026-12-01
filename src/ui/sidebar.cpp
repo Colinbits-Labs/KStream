@@ -65,6 +65,23 @@ public:
     }
 };
 
+/// A dot in a label's Gmail colour, sized for an icon of @p size.
+QIcon swatch(const QColor &color, const QColor &outline, int size, qreal devicePixelRatio)
+{
+    QPixmap pixmap(QSize(size, size) * devicePixelRatio);
+    pixmap.setDevicePixelRatio(devicePixelRatio);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(outline);
+    painter.setBrush(color);
+    const qreal diameter = size * 0.625;
+    QRectF dot(0, 0, diameter, diameter);
+    dot.moveCenter(QRectF(0, 0, size, size).center());
+    painter.drawEllipse(dot);
+    return {pixmap};
+}
+
 QStandardItem *makeHeader(const QString &title)
 {
     auto *item = new QStandardItem(title);
@@ -94,7 +111,8 @@ Sidebar::Sidebar(ThreadListModel *threads, QWidget *parent)
     viewport()->setBackgroundRole(QPalette::Window);
 
     connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
-        if (!current.isValid() || current.data(HeaderRole).toBool()) {
+        // Headers and label folders only group mailboxes.
+        if (!current.isValid() || !current.flags().testFlag(Qt::ItemIsSelectable)) {
             return;
         }
         Q_EMIT mailboxSelected({current.data(QueryRole).toStringList()}, current.data(Qt::DisplayRole).toString());
@@ -134,9 +152,7 @@ void Sidebar::setAccount(const QString &account, const QList<Mail::Label> &label
     if (!labels.isEmpty()) {
         auto *labelsHeader = makeHeader(i18nc("@title sidebar section", "Labels"));
         m_model->appendRow(labelsHeader);
-        for (const auto &label : labels) {
-            addMailbox(labelsHeader, label.name, u"tag"_s, {label.id});
-        }
+        addLabels(labelsHeader, labels);
     }
 
     expandAll();
@@ -171,6 +187,38 @@ QStandardItem *Sidebar::addMailbox(QStandardItem *parent, const QString &title, 
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     parent->appendRow(item);
     return item;
+}
+
+void Sidebar::addLabels(QStandardItem *header, const QList<Mail::Label> &labels)
+{
+    // Gmail's palette has near-white and near-black backgrounds; an outline
+    // keeps those dots visible on either theme.
+    QColor outline = palette().color(QPalette::WindowText);
+    outline.setAlphaF(0.3);
+    const int iconSize = this->iconSize().width();
+
+    // Gmail nests labels by name alone: "Work/Clients" sits under "Work",
+    // which need not be a label itself and is then only a folder.
+    QHash<QString, QStandardItem *> byPath;
+    for (const auto &label : labels) {
+        QStandardItem *item = header;
+        QString path;
+        const QStringList segments = label.name.split(u'/', Qt::SkipEmptyParts);
+        for (const auto &segment : segments) {
+            path += path.isEmpty() ? segment : u'/' + segment;
+            QStandardItem *&child = byPath[path];
+            if (!child) {
+                child = new QStandardItem(QIcon::fromTheme(u"folder"_s), segment);
+                child->setFlags(Qt::ItemIsEnabled);
+                item->appendRow(child);
+            }
+            item = child;
+        }
+        // The label's row may already exist as a folder made for a child.
+        item->setIcon(label.color.isValid() ? swatch(label.color, outline, iconSize, devicePixelRatioF()) : QIcon::fromTheme(u"tag"_s));
+        item->setData(QStringList{label.id}, QueryRole);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    }
 }
 
 QStringList Sidebar::countedLabelIds() const
