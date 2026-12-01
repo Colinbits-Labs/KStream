@@ -110,6 +110,8 @@ public:
     /// One thread with its messages' labels and headers but no bodies, as the
     /// raw Thread resource (see parse.h).
     [[nodiscard]] QCoro::Task<Result<QJsonObject>> thread(QString id);
+    /// One message as its RFC 822 source, ready for KMime.
+    [[nodiscard]] QCoro::Task<Result<QByteArray>> rawMessage(QString id);
     /// Mailbox changes since @p startHistoryId. Fails with Error::Kind::NotFound
     /// once Gmail has expired that id, which calls for a full resync.
     [[nodiscard]] QCoro::Task<Result<HistoryPage>> history(QString startHistoryId, QString pageToken);

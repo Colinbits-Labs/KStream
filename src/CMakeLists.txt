@@ -14,6 +14,7 @@ target_sources(kstreamcore PRIVATE
     gmail/error.h
     gmail/parse.cpp gmail/parse.h
     gmail/quota.cpp gmail/quota.h
+    mime/body.cpp mime/body.h
     sync/historysync.cpp sync/historysync.h
     sync/mailboxloader.cpp sync/mailboxloader.h
     ui/mainwindow.cpp ui/mainwindow.h

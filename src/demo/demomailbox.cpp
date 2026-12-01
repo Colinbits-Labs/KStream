@@ -217,7 +217,7 @@ Mailbox generate(int threadCount, const QDateTime &now)
                 .to = {fromMe ? t.from : me},
                 .date = at,
                 .snippet = snippetOf(body),
-                .body = body,
+                .body = Mail::Body{.text = body, .html = {}},
                 .labelIds = std::move(labels),
                 .hasAttachment = t.attachment && m == 0,
             });

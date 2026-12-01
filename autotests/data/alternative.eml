@@ -1,0 +1,32 @@
+From: Priya Raman <priya@example.com>
+To: Me <me@example.com>
+Subject: Design review
+Date: Sun, 29 Nov 2026 08:00:00 +0000
+Message-ID: <review-1@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Let's go over the history.list proposal =E2=80=94 Thursday?
+
+--inner
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PHA+TGV0J3MgZ28gb3ZlciB0aGUgPGI+aGlzdG9yeS5saXN0PC9iPiBwcm9wb3NhbCDigJQgVGh1
+cnNkYXk/PC9wPg==
+--inner--
+
+--outer
+Content-Type: text/plain; charset=utf-8; name="notes.txt"
+Content-Disposition: attachment; filename="notes.txt"
+
+These notes are an attachment, not the body.
+
+--outer--

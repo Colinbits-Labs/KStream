@@ -9,6 +9,8 @@
 #include <QSet>
 #include <QString>
 
+#include <optional>
+
 namespace KStream::Mail
 {
 
@@ -23,13 +25,20 @@ struct Contact {
     }
 };
 
+/// What a message says, from its MIME parts. Either part may be empty.
+struct Body {
+    QString text;
+    QString html;
+};
+
 struct Message {
     QString id;
     Contact from;
     QList<Contact> to;
     QDateTime date;
     QString snippet;
-    QString body;
+    /// Missing until downloaded: threads load as metadata without MIME parts.
+    std::optional<Body> body;
     QSet<QString> labelIds;
     bool hasAttachment = false;
 

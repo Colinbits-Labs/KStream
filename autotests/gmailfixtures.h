@@ -8,13 +8,19 @@
 #include <QJsonObject>
 #include <QTest>
 
-/// A hand-written Gmail API response from autotests/data/, in the API's exact
-/// shape but with fictional people and .example addresses.
-inline QJsonObject gmailFixture(const QString &name)
+/// A hand-written file from autotests/data/, with fictional people and
+/// .example addresses.
+inline QByteArray fixture(const QString &name)
 {
     QFile file(QFINDTESTDATA(QStringLiteral("data/") + name));
     if (!file.open(QIODevice::ReadOnly)) {
         qFatal("missing fixture %s", qPrintable(name));
     }
-    return QJsonDocument::fromJson(file.readAll()).object();
+    return file.readAll();
+}
+
+/// A Gmail API response fixture, in the API's exact shape.
+inline QJsonObject gmailFixture(const QString &name)
+{
+    return QJsonDocument::fromJson(fixture(name)).object();
 }
