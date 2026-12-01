@@ -8,6 +8,10 @@
 namespace KStream::Ui
 {
 
+/// Whether @p html loads images from the web, which stay blocked unless the
+/// reader allows them.
+[[nodiscard]] bool hasRemoteImages(const QString &html);
+
 /// Whether @p html sets colours of its own, so it is shown as designed
 /// rather than in the theme's colours.
 [[nodiscard]] bool hasOwnColours(const QString &html);
@@ -17,7 +21,8 @@ namespace KStream::Ui
 /// Mail is served from the kstream-mail: scheme with a strict
 /// Content-Security-Policy, scripts are off, every request for anything
 /// outside that scheme is blocked, and clicked links open in the system
-/// browser instead of navigating. The view is exactly as tall as the
+/// browser instead of navigating. Remote images load only when asked for,
+/// and only over https. The view is exactly as tall as the
 /// message, so the conversation around it does the scrolling.
 class MailView : public QWebEngineView
 {
@@ -32,7 +37,7 @@ public:
     explicit MailView(QWidget *parent = nullptr);
     ~MailView() override;
 
-    void setMessage(const QString &messageId, const QString &html);
+    void setMessage(const QString &messageId, const QString &html, bool remoteImages = false);
 
 Q_SIGNALS:
     /// The message is laid out and the view has its height; until then the

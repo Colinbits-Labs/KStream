@@ -6,7 +6,6 @@ ecm_add_tests(
     mainwindowtest.cpp
     gmailparsetest.cpp
     mimetest.cpp
-    mailviewtest.cpp
     quotatest.cpp
     newmailnotifiertest.cpp
     LINK_LIBRARIES kstreamcore Qt6::Test
@@ -16,6 +15,7 @@ ecm_add_tests(
     gmailclienttest.cpp
     mailboxloadertest.cpp
     historysynctest.cpp
+    mailviewtest.cpp
     LINK_LIBRARIES kstreamcore Qt6::Test Qt6::HttpServer
 )
 

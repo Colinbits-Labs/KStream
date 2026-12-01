@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ui/mailview.h"
+#include "gmailfixtures.h"
 
 #include <QApplication>
 #include <QDesktopServices>
+#include <QHttpServer>
+#include <QHttpServerRequest>
+#include <QHttpServerResponse>
 #include <QSignalSpy>
+#include <QSslKey>
+#include <QSslServer>
 #include <QTcpServer>
 #include <QTest>
 #include <QVBoxLayout>
@@ -14,6 +20,62 @@
 
 using namespace Qt::StringLiterals;
 using namespace KStream;
+
+/// A sender's image host, img.example on 127.0.0.1, over TLS, recording what is asked of it.
+class ImageHost
+{
+public:
+    // bind() hands the listener to the HTTP server, which deletes it.
+    ImageHost()
+        : m_tls(new QSslServer)
+    {
+        QSslConfiguration tls = QSslConfiguration::defaultConfiguration();
+        tls.setLocalCertificate(QSslCertificate(fixture(u"localhost.crt"_s)));
+        tls.setPrivateKey(QSslKey(fixture(u"localhost.key"_s), QSsl::Ec));
+        m_tls->setSslConfiguration(tls);
+        if (!m_tls->listen(QHostAddress::LocalHost) || !m_server.bind(m_tls)) {
+            qFatal("image host did not start");
+        }
+        m_server.route(u"/<arg>"_s, [this](const QString &file, const QHttpServerRequest &request) {
+            requests.append({file, request.headers()});
+            if (file != "pixel.png"_L1) {
+                return QHttpServerResponse(QHttpServerResponse::StatusCode::NotFound);
+            }
+            // A 1x1 transparent PNG, cacheable like a sender's logo.
+            QHttpServerResponse response(
+                "image/png",
+                QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="));
+            QHttpHeaders headers = response.headers();
+            headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "max-age=3600");
+            response.setHeaders(std::move(headers));
+            return response;
+        });
+    }
+
+    [[nodiscard]] QString url(const QString &scheme, const QString &file) const
+    {
+        return u"%1://img.example:%2/%3"_s.arg(scheme).arg(m_tls->serverPort()).arg(file);
+    }
+
+    [[nodiscard]] QStringList files() const
+    {
+        QStringList files;
+        for (const auto &request : requests) {
+            files.append(request.file);
+        }
+        return files;
+    }
+
+    struct Request {
+        QString file;
+        QHttpHeaders headers;
+    };
+    QList<Request> requests;
+
+private:
+    QHttpServer m_server;
+    QSslServer *m_tls;
+};
 
 class MailViewTest : public QObject
 {
@@ -32,10 +94,10 @@ private:
     std::unique_ptr<QWidget> m_window;
     Ui::MailView *m_view = nullptr;
 
-    void load(const QString &html)
+    void load(const QString &html, bool remoteImages = false)
     {
         QSignalSpy loaded(m_view->page(), &QWebEnginePage::loadFinished);
-        m_view->setMessage(u"m"_s, html);
+        m_view->setMessage(u"m"_s, html, remoteImages);
         QVERIFY(loaded.wait(15000));
         QVERIFY(loaded.constFirst().constFirst().toBool());
     }
@@ -123,10 +185,55 @@ private Q_SLOTS:
         connect(&tracker, &QTcpServer::newConnection, this, [&] {
             ++connections;
         });
-        const QString base = u"http://127.0.0.1:%1/"_s.arg(tracker.serverPort());
-        load(u"<link rel='stylesheet' href='%1style.css'><img src='%1pixel.png'><p style='background-image: url(%1bg.png)'>Hi</p>"_s.arg(base));
+        const QString base = u"//127.0.0.1:%1/"_s.arg(tracker.serverPort());
+        load(
+            u"<link rel='stylesheet' href='http:%1style.css'><img src='http:%1pixel.png'><img src='https:%1secure.png'><p style='background-image: url(https:%1bg.png)'>Hi</p>"_s
+                .arg(base));
         QTest::qWait(500);
         QCOMPARE(connections, 0);
+    }
+
+    void allowedImagesLoadPrivately()
+    {
+        ImageHost host;
+        load(u"<link rel='stylesheet' href='%1'><img id='logo' src='%2'>"_s.arg(host.url(u"https"_s, u"style.css"_s), host.url(u"https"_s, u"pixel.png"_s)),
+             true);
+        QTRY_COMPARE(evaluate(u"document.getElementById('logo').naturalWidth"_s).toInt(), 1);
+        QCOMPARE(host.files(), QStringList{u"pixel.png"_s});
+        const QHttpHeaders &headers = host.requests.constFirst().headers;
+        QVERIFY(!headers.contains(QHttpHeaders::WellKnownHeader::Referer));
+        QVERIFY(!headers.contains(QHttpHeaders::WellKnownHeader::Cookie));
+    }
+
+    void insecureImagesAreUpgraded()
+    {
+        // The host only speaks TLS, so the image only arrives if it was upgraded.
+        ImageHost host;
+        load(u"<img id='logo' src='%1'>"_s.arg(host.url(u"http"_s, u"pixel.png"_s)), true);
+        QTRY_COMPARE(evaluate(u"document.getElementById('logo').naturalWidth"_s).toInt(), 1);
+        QCOMPARE(host.files(), QStringList{u"pixel.png"_s});
+    }
+
+    void spotsRemoteImages_data()
+    {
+        QTest::addColumn<QString>("html");
+        QTest::addColumn<bool>("remote");
+        QTest::newRow("text") << u"<p>See https://example.com/a.png</p>"_s << false;
+        QTest::newRow("inline") << u"<img src=\"cid:logo@example.com\">"_s << false;
+        QTest::newRow("data") << u"<img src='data:image/png;base64,AAAA'>"_s << false;
+        QTest::newRow("img") << u"<IMG SRC=\"https://img.example.com/a.png\">"_s << true;
+        QTest::newRow("insecure") << u"<img src=http://img.example.com/a.png>"_s << true;
+        QTest::newRow("protocol relative") << u"<img src='//img.example.com/a.png'>"_s << true;
+        QTest::newRow("srcset") << u"<img srcset=\"https://img.example.com/a.png 2x\">"_s << true;
+        QTest::newRow("table background") << u"<td background=\"https://img.example.com/bg.png\">"_s << true;
+        QTest::newRow("css") << u"<div style=\"background: url( 'https://img.example.com/bg.png' )\">"_s << true;
+    }
+
+    void spotsRemoteImages()
+    {
+        QFETCH(QString, html);
+        QFETCH(bool, remote);
+        QCOMPARE(Ui::hasRemoteImages(html), remote);
     }
 
     void linksOpenInTheBrowser()
@@ -187,6 +294,12 @@ private Q_SLOTS:
 int main(int argc, char *argv[])
 {
     Ui::MailView::registerScheme();
+    // The image host's certificate is self-signed, and it needs a real host
+    // name: Chromium did not upgrade a request to 127.0.0.1. Chromium does
+    // not cache responses whose certificate it ignored, so caching across
+    // messages cannot be tested here.
+    qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
+            QByteArray(qgetenv("QTWEBENGINE_CHROMIUM_FLAGS") + " --ignore-certificate-errors --host-resolver-rules=\"MAP img.example 127.0.0.1\""));
     QApplication app(argc, argv);
     MailViewTest test;
     return QTest::qExec(&test, argc, argv);

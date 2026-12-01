@@ -4,7 +4,7 @@
     SPDX-FileCopyrightText: 2026 Colin Wood
     SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<gui name="kstream" version="2"
+<gui name="kstream" version="3"
      xmlns="http://www.kde.org/standards/kxmlgui/1.0"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0 http://www.kde.org/standards/kxmlgui/1.0/kxmlgui.xsd">
@@ -47,6 +47,9 @@
       <Action name="label_as"/>
       <Action name="move_to"/>
       <Action name="snooze"/>
+    </Menu>
+    <Menu name="settings">
+      <Action name="load_remote_images"/>
     </Menu>
   </MenuBar>
 
