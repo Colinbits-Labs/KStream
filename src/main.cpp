@@ -34,10 +34,10 @@ int main(int argc, char *argv[])
                      i18nc("@info application description", "A native KDE client for Gmail"),
                      KAboutLicense::GPL_V3,
                      i18nc("@info copyright", "© 2026 Colin Wood"));
-    about.setDesktopFileName(u"io.github.cwood.kstream"_s);
+    about.setDesktopFileName(u"io.github.colinbits_labs.kstream"_s);
     about.setLicense(KAboutLicense::GPL_V3, KAboutLicense::OrLaterVersions);
-    about.setHomepage(u"https://github.com/cwood/KStream"_s);
-    about.setBugAddress("https://github.com/cwood/KStream/issues");
+    about.setHomepage(u"https://github.com/Colinbits-Labs/KStream"_s);
+    about.setBugAddress("https://github.com/Colinbits-Labs/KStream/issues");
     KAboutData::setApplicationData(about);
     QApplication::setWindowIcon(QIcon::fromTheme(u"internet-mail"_s));
     KCrash::initialize();

@@ -97,7 +97,7 @@ milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
   is not needed for the story's acceptance criteria (a bug elsewhere, a nicer
   UI idea, a refactor, a missing feature) becomes a **backlog issue**, not a
   scope expansion. The owner reviews the backlog later and decides.
-- Creating a backlog issue: `gh issue create --repo cwood/KStream` with a
+- Creating a backlog issue: `gh issue create --repo Colinbits-Labs/KStream` with a
   `type:` label, an `area:` label and the matching milestone (or `Polish`), a
   short why plus an acceptance-criteria checklist, then
   `gh project item-add 3 --owner cwood --url <issue-url>`; it lands
@@ -110,12 +110,14 @@ milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
   Close the issue (`Closes #N` in the commit) when its criteria are met.
 - A commit for a story names its issue at the end of the subject, e.g.
   `Load each mailbox from Gmail (#48)`, so `git log --oneline` maps to the
-  board. Subjects stay within 50 characters including the number.
-- `main` is protected: every change lands through a PR that passes the
-  `dev`, `asan` and `lint` checks and is squash-merged; GitHub deletes the
+  board. The squash merge appends ` (#NN)` for the PR and cannot be edited
+  in the queue, so subjects stay within 44 characters including the issue
+  number, which keeps the merged subject within 50.
+- `main` is protected by a ruleset: every change lands through a PR that
+  passes the `dev`, `asan` and `lint` checks and is squash-merged through
+  the merge queue (`gh pr merge <n> --squash` queues it); GitHub deletes the
   branch afterwards. Keep one commit per story so the squash keeps its body.
-  GitHub appends the PR number to the squashed subject; trim it in the merge
-  dialog when the subject would pass 50 characters.
+  CI also runs on `merge_group`, which the queue waits for.
 
 ## Google OAuth client
 
