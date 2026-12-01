@@ -41,6 +41,10 @@ public:
     /// Shows why a body could not be downloaded, with a way to retry.
     void showBodyError(const QString &messageId, const QString &error);
 
+    /// Shows web images in the open messages the user now allows them for,
+    /// after trusting a sender or allowing every message.
+    void loadRemoteImages();
+
     [[nodiscard]] QString threadId() const;
     [[nodiscard]] QString subject() const;
 

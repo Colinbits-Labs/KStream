@@ -10,6 +10,7 @@
 #include "mime/body.h"
 #include "newmailnotifier.h"
 #include "readerview.h"
+#include "remoteimages.h"
 #include "sidebar.h"
 #include "sync/historysync.h"
 #include "sync/mailboxloader.h"
@@ -694,6 +695,14 @@ void MainWindow::setupActions()
     ac->addAction(u"show_sidebar"_s, showSidebar);
     KActionCollection::setDefaultShortcut(showSidebar, Qt::Key_F9);
     connect(showSidebar, &QAction::toggled, m_sidebar, &QWidget::setVisible);
+
+    auto *loadImages = new KToggleAction(QIcon::fromTheme(u"view-preview"_s), i18nc("@action", "Load Remote Images Automatically"), this);
+    loadImages->setChecked(RemoteImages::loadAutomatically());
+    ac->addAction(u"load_remote_images"_s, loadImages);
+    connect(loadImages, &QAction::toggled, this, [this](bool load) {
+        RemoteImages::setLoadAutomatically(load);
+        m_reader->loadRemoteImages();
+    });
 
     auto *showMenubar = KStandardAction::showMenubar(
         this,

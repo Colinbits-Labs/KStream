@@ -20,6 +20,7 @@ target_sources(kstreamcore PRIVATE
     ui/mailview.cpp ui/mailview.h
     ui/mainwindow.cpp ui/mainwindow.h
     ui/readerview.cpp ui/readerview.h
+    ui/remoteimages.cpp ui/remoteimages.h
     ui/sidebar.cpp ui/sidebar.h
     ui/threaddelegate.cpp ui/threaddelegate.h
     ui/mailboxbanner.cpp ui/mailboxbanner.h

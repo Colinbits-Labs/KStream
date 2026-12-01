@@ -5,6 +5,7 @@
 
 #include "mail/labels.h"
 #include "mailview.h"
+#include "remoteimages.h"
 
 #include <KLocalizedString>
 #include <KMessageWidget>
@@ -49,6 +50,7 @@ class MessageCard : public QFrame
 public:
     MessageCard(const Mail::Message &message, QWidget *parent)
         : QFrame(parent)
+        , m_sender(message.from.address)
     {
         setObjectName(message.id);
         setFrameShape(QFrame::StyledPanel);
@@ -91,6 +93,21 @@ public:
         m_error->addAction(retry);
         m_error->hide();
         details->addWidget(m_error);
+        m_imagesBlocked = new KMessageWidget(i18nc("@info", "Images from the web are hidden in this message to protect your privacy."), m_details);
+        m_imagesBlocked->setMessageType(KMessageWidget::Information);
+        m_imagesBlocked->setCloseButtonVisible(false);
+        m_imagesBlocked->setWordWrap(true);
+        auto *loadImages = new QAction(QIcon::fromTheme(u"view-preview"_s), i18nc("@action:button", "Load Images"), m_imagesBlocked);
+        connect(loadImages, &QAction::triggered, this, &MessageCard::loadRemoteImages);
+        m_imagesBlocked->addAction(loadImages);
+        auto *trust = new QAction(i18nc("@action:button %1 is an email address", "Always Load from %1", m_sender), m_imagesBlocked);
+        connect(trust, &QAction::triggered, this, [this] {
+            RemoteImages::trustSender(m_sender);
+            Q_EMIT senderTrusted(m_sender);
+        });
+        m_imagesBlocked->addAction(trust);
+        m_imagesBlocked->hide();
+        details->addWidget(m_imagesBlocked);
         m_body = new QLabel(m_details);
         m_body->setTextFormat(Qt::PlainText);
         m_body->setWordWrap(true);
@@ -131,7 +148,29 @@ public:
             connect(m_html, &MailView::rendered, m_body, &QWidget::hide);
             m_details->layout()->addWidget(m_html);
         }
-        m_html->setMessage(objectName(), body.html);
+        m_htmlBody = body.html;
+        m_imagesAllowed = m_imagesAllowed || RemoteImages::allowedFrom(m_sender);
+        m_imagesBlocked->setVisible(!m_imagesAllowed && hasRemoteImages(body.html));
+        m_html->setMessage(objectName(), body.html, m_imagesAllowed);
+    }
+
+    [[nodiscard]] QString senderAddress() const
+    {
+        return m_sender;
+    }
+
+    /// Shows the web images this message asks for, if it has any.
+    void loadRemoteImages()
+    {
+        if (m_imagesAllowed) {
+            return;
+        }
+        m_imagesAllowed = true;
+        if (!m_html || !hasRemoteImages(m_htmlBody)) {
+            return;
+        }
+        m_imagesBlocked->animatedHide();
+        m_html->setMessage(objectName(), m_htmlBody, true);
     }
 
     void showError(const QString &error)
@@ -144,6 +183,7 @@ public:
 
 Q_SIGNALS:
     void bodyNeeded(const QString &messageId);
+    void senderTrusted(const QString &address);
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override
@@ -176,8 +216,12 @@ private:
     QLabel *m_snippet;
     QWidget *m_details;
     KMessageWidget *m_error;
+    QString m_sender;
+    KMessageWidget *m_imagesBlocked;
     QLabel *m_body;
     MailView *m_html = nullptr;
+    QString m_htmlBody;
+    bool m_imagesAllowed = false;
     bool m_expanded = false;
     Body m_state = Body::Missing;
 };
@@ -263,10 +307,21 @@ void ReaderView::setThread(const Mail::Thread &thread)
         const auto &message = thread.messages.at(i);
         auto *card = new MessageCard(message, m_conversation);
         connect(card, &MessageCard::bodyNeeded, this, &ReaderView::bodyNeeded);
+        connect(card, &MessageCard::senderTrusted, this, &ReaderView::loadRemoteImages);
         m_messages->addWidget(card);
         card->setExpanded(message.hasLabel(Mail::Labels::Unread) || i == thread.messages.size() - 1);
     }
     m_stack->setCurrentIndex(1);
+}
+
+void ReaderView::loadRemoteImages()
+{
+    const auto cards = m_conversation->findChildren<MessageCard *>(Qt::FindDirectChildrenOnly);
+    for (MessageCard *card : cards) {
+        if (RemoteImages::allowedFrom(card->senderAddress())) {
+            card->loadRemoteImages();
+        }
+    }
 }
 
 void ReaderView::updateLabels(const Mail::Thread &thread)

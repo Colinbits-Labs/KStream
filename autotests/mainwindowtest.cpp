@@ -7,6 +7,7 @@
 #include "ui/mailboxbanner.h"
 #include "ui/mailview.h"
 #include "ui/readerview.h"
+#include "ui/remoteimages.h"
 #include "ui/sidebar.h"
 #include "ui/threadlistmodel.h"
 #include "ui/threadlistview.h"
@@ -14,6 +15,7 @@
 #include <KActionCollection>
 #include <KLocalizedString>
 #include <KMessageWidget>
+#include <KSharedConfig>
 #include <KStandardAction>
 #include <KXMLGUIFactory>
 
@@ -73,6 +75,7 @@ private Q_SLOTS:
     void cleanup()
     {
         m_window.reset();
+        KSharedConfig::openConfig()->deleteGroup(u"RemoteImages"_s);
     }
 
     void showsWelcomeWithoutAccount()
@@ -154,6 +157,63 @@ private Q_SLOTS:
         error->actions().constFirst()->trigger();
         QCOMPARE(needed.count(), 3);
         QVERIFY(error->isHidden());
+    }
+
+    void remoteImagesWaitForTheUser()
+    {
+        Mail::Thread thread{.id = u"t"_s, .subject = u"News"_s, .messages = {}};
+        for (const auto &id : {u"m0"_s, u"m1"_s}) {
+            thread.messages.append({.id = id,
+                                    .from = {.name = u"Ann"_s, .address = u"Ann@news.example"_s},
+                                    .to = {},
+                                    .date = {},
+                                    .snippet = {},
+                                    .body = {},
+                                    .labelIds = {L::Inbox, L::Unread}});
+        }
+        const Mail::Body body{.text = {}, .html = u"<img src='https://img.example/logo.png'>"_s};
+        auto reader = std::make_unique<Ui::ReaderView>();
+        reader->show();
+        reader->setThread(thread);
+        reader->showBody(u"m0"_s, body);
+        reader->showBody(u"m1"_s, body);
+        const auto banner = [&](const QString &id) {
+            const auto widgets = reader->findChild<QWidget *>(id)->findChildren<KMessageWidget *>();
+            const auto found = std::ranges::find_if(widgets, [](const KMessageWidget *widget) {
+                return widget->messageType() == KMessageWidget::Information;
+            });
+            return found == widgets.end() ? nullptr : *found;
+        };
+        QVERIFY(banner(u"m0"_s)->isVisible());
+        QVERIFY(banner(u"m1"_s)->isVisible());
+
+        // Load Images is for this message only.
+        banner(u"m0"_s)->actions().at(0)->trigger();
+        QTRY_VERIFY(banner(u"m0"_s)->isHidden());
+        QVERIFY(banner(u"m1"_s)->isVisible());
+        QVERIFY(!Ui::RemoteImages::allowedFrom(u"ann@news.example"_s));
+
+        // Trusting the sender covers the open conversation and later ones.
+        QCOMPARE(banner(u"m1"_s)->actions().at(1)->text(), u"Always Load from Ann@news.example"_s);
+        banner(u"m1"_s)->actions().at(1)->trigger();
+        QTRY_VERIFY(banner(u"m1"_s)->isHidden());
+        QVERIFY(Ui::RemoteImages::allowedFrom(u"ann@news.example"_s));
+        reader = std::make_unique<Ui::ReaderView>();
+        reader->show();
+        reader->setThread(thread);
+        reader->showBody(u"m1"_s, body);
+        QVERIFY(banner(u"m1"_s)->isHidden());
+    }
+
+    void loadingAllRemoteImagesIsRemembered()
+    {
+        QVERIFY(!Ui::RemoteImages::allowedFrom(u"bob@news.example"_s));
+        action(u"load_remote_images"_s)->trigger();
+        QVERIFY(Ui::RemoteImages::allowedFrom(u"bob@news.example"_s));
+        KSharedConfig::openConfig()->reparseConfiguration();
+        QVERIFY(Ui::RemoteImages::loadAutomatically());
+        action(u"load_remote_images"_s)->trigger();
+        QVERIFY(!Ui::RemoteImages::loadAutomatically());
     }
 
     void categoriesHoldAllTheirMail()

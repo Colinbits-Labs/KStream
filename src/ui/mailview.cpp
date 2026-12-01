@@ -33,13 +33,23 @@ namespace
 constexpr QByteArrayView Scheme = "kstream-mail";
 
 /// Mail may style itself and embed data: images; everything else, including
-/// any request leaving the machine, is refused. Remote images (#18) and
-/// inline cid: images (#19) will be served on our own scheme.
-constexpr QByteArrayView ContentSecurityPolicy =
-    "default-src 'none'; style-src 'unsafe-inline'; img-src kstream-mail: data:; font-src data:; "
-    "form-action 'none'; base-uri 'none'";
-/// frame-ancestors only works as a header; in a <meta> Chromium ignores it.
-constexpr QByteArrayView FrameAncestors = "; frame-ancestors 'none'";
+/// any request leaving the machine, is refused. When the reader allows
+/// remote images, https images are fetched too, and http ones are upgraded
+/// to https rather than sent in the clear. Inline cid: images (#19) will be
+/// served on our own scheme.
+QByteArray contentSecurityPolicy(bool remoteImages)
+{
+    QByteArray policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; img-src kstream-mail: data:";
+    if (remoteImages) {
+        policy += " https:; upgrade-insecure-requests";
+    }
+    return policy;
+}
+
+struct Document {
+    QByteArray html;
+    bool remoteImages = false;
+};
 
 /// Serves each MailView's document from memory, by path.
 class SchemeHandler : public QWebEngineUrlSchemeHandler
@@ -47,7 +57,7 @@ class SchemeHandler : public QWebEngineUrlSchemeHandler
 public:
     using QWebEngineUrlSchemeHandler::QWebEngineUrlSchemeHandler;
 
-    QHash<QString, QByteArray> documents;
+    QHash<QString, Document> documents;
 
     void requestStarted(QWebEngineUrlRequestJob *job) override
     {
@@ -56,26 +66,44 @@ public:
             job->fail(QWebEngineUrlRequestJob::UrlNotFound);
             return;
         }
-        job->setAdditionalResponseHeaders({{"Content-Security-Policy", ContentSecurityPolicy.toByteArray() + FrameAncestors.toByteArray()}});
+        // frame-ancestors only works as a header; in a <meta> Chromium ignores it.
+        job->setAdditionalResponseHeaders({
+            {"Content-Security-Policy", contentSecurityPolicy(document->remoteImages) + "; frame-ancestors 'none'"},
+            {"Referrer-Policy", "no-referrer"},
+        });
         auto *buffer = new QBuffer(job);
-        buffer->setData(*document);
+        buffer->setData(document->html);
         buffer->open(QIODevice::ReadOnly);
         job->reply("text/html", buffer);
     }
 };
 
 /// A second wall behind the policy: nothing outside our scheme is fetched,
-/// whatever the HTML manages to ask for.
+/// whatever the HTML manages to ask for, except https images in a message
+/// the reader allowed them for.
 class RequestInterceptor : public QWebEngineUrlRequestInterceptor
 {
 public:
-    using QWebEngineUrlRequestInterceptor::QWebEngineUrlRequestInterceptor;
+    RequestInterceptor(const SchemeHandler *documents, QObject *parent)
+        : QWebEngineUrlRequestInterceptor(parent)
+        , m_documents(documents)
+    {
+    }
 
     void interceptRequest(QWebEngineUrlRequestInfo &info) override
     {
         const QString scheme = info.requestUrl().scheme();
-        info.block(scheme != QLatin1StringView(Scheme) && scheme != "data"_L1);
+        if (scheme == QLatin1StringView(Scheme) || scheme == "data"_L1) {
+            return;
+        }
+        const QUrl page = info.firstPartyUrl();
+        const bool allowedImage = scheme == "https"_L1 && info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeImage
+            && page.scheme() == QLatin1StringView(Scheme) && m_documents->documents.value(page.path()).remoteImages;
+        info.block(!allowedImage);
     }
+
+private:
+    const SchemeHandler *m_documents;
 };
 
 struct Sandbox {
@@ -102,8 +130,8 @@ Sandbox &sandbox()
         settings->setAttribute(QWebEngineSettings::NavigateOnDropEnabled, false);
         settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
         settings->setAttribute(QWebEngineSettings::ShowScrollBars, false);
-        profile->setUrlRequestInterceptor(new RequestInterceptor(profile));
         auto *handler = new SchemeHandler(profile);
+        profile->setUrlRequestInterceptor(new RequestInterceptor(handler, profile));
         profile->installUrlSchemeHandler(Scheme.toByteArray(), handler);
         return Sandbox{.profile = profile, .handler = handler};
     }();
@@ -173,7 +201,7 @@ protected:
 
 /// The mail with our defaults in front: the mail's own <html> and <head>
 /// merge into these, and its styles override them.
-QByteArray document(const QString &html, bool followTheme, const QFont &font, const QPalette &palette)
+QByteArray document(const QString &html, bool followTheme, bool remoteImages, const QFont &font, const QPalette &palette)
 {
     QString css = u"html{font-family:\"%1\";font-size:%2pt;}body{margin:0;}"_s.arg(font.family()).arg(font.pointSizeF());
     if (followTheme) {
@@ -181,12 +209,21 @@ QByteArray document(const QString &html, bool followTheme, const QFont &font, co
                                                                   palette.color(QPalette::Base).name(),
                                                                   palette.color(QPalette::Link).name());
     }
-    const QString head = u"<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"%1\"><style>%2</style>"_s.arg(
-        QString::fromLatin1(ContentSecurityPolicy),
-        css);
+    const QString head =
+        u"<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"%1\"><meta name=\"referrer\" content=\"no-referrer\"><style>%2</style>"_s
+            .arg(QString::fromLatin1(contentSecurityPolicy(remoteImages)), css);
     return (head + html).toUtf8();
 }
 
+}
+
+bool hasRemoteImages(const QString &html)
+{
+    // Image attributes and CSS url() pointing at the web, including
+    // protocol-relative //host addresses.
+    static const QRegularExpression remote(uR"((?:src|srcset|background)\s*=\s*["']?\s*(?:https?:)?//|url\(\s*["']?\s*(?:https?:)?//)"_s,
+                                           QRegularExpression::CaseInsensitiveOption);
+    return remote.match(html).hasMatch();
 }
 
 bool hasOwnColours(const QString &html)
@@ -229,14 +266,14 @@ MailView::~MailView()
     sandbox().handler->documents.remove(m_path);
 }
 
-void MailView::setMessage(const QString &messageId, const QString &html)
+void MailView::setMessage(const QString &messageId, const QString &html, bool remoteImages)
 {
     static quint64 serial = 0;
     sandbox().handler->documents.remove(m_path);
     // Unique per load, so a view never shows an older document from the cache.
     m_path = u"/%1/%2"_s.arg(++serial).arg(messageId);
     const bool followTheme = !hasOwnColours(html);
-    sandbox().handler->documents.insert(m_path, document(html, followTheme, font(), palette()));
+    sandbox().handler->documents.insert(m_path, {.html = document(html, followTheme, remoteImages, font(), palette()), .remoteImages = remoteImages});
     // Mail with colours of its own keeps the web's default canvas, which is
     // what its sender designed against.
     page()->setBackgroundColor(followTheme ? palette().color(QPalette::Base) : m_webCanvas);
