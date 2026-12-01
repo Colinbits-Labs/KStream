@@ -19,8 +19,8 @@ namespace KStream::Ui
 /// messages start collapsed to a one-line snippet, as in Mimestream.
 ///
 /// A message without a body asks for it with bodyNeeded() the first time it
-/// is expanded. Bodies are plain text until milestone 3 replaces them with
-/// the sandboxed WebEngine reader.
+/// is expanded. HTML bodies render in a sandboxed MailView; plain-text-only
+/// mail shows as text.
 class ReaderView : public QWidget
 {
     Q_OBJECT

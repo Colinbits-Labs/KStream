@@ -17,6 +17,7 @@ target_sources(kstreamcore PRIVATE
     mime/body.cpp mime/body.h
     sync/historysync.cpp sync/historysync.h
     sync/mailboxloader.cpp sync/mailboxloader.h
+    ui/mailview.cpp ui/mailview.h
     ui/mainwindow.cpp ui/mainwindow.h
     ui/readerview.cpp ui/readerview.h
     ui/sidebar.cpp ui/sidebar.h
@@ -49,6 +50,7 @@ target_link_libraries(kstreamcore PUBLIC
     Qt6::Widgets
     Qt6::Network
     Qt6::NetworkAuth
+    Qt6::WebEngineWidgets
     QCoro6::Core
     QCoro6::Network
     qt6keychain

@@ -4,6 +4,7 @@
 #include "demo/demomailbox.h"
 #include "gmail/account.h"
 #include "kstream_version.h"
+#include "ui/mailview.h"
 #include "ui/mainwindow.h"
 
 #include <KAboutData>
@@ -22,6 +23,7 @@ int main(int argc, char *argv[])
 {
     // Breeze icons and style even outside Plasma; must run before QApplication.
     KIconTheme::initTheme();
+    KStream::Ui::MailView::registerScheme();
     QApplication app(argc, argv);
     KStyleManager::initStyle();
     KLocalizedString::setApplicationDomain("kstream");

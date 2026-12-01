@@ -5,6 +5,7 @@
 #include "demo/demomailbox.h"
 #include "mail/labels.h"
 #include "ui/mailboxbanner.h"
+#include "ui/mailview.h"
 #include "ui/readerview.h"
 #include "ui/sidebar.h"
 #include "ui/threadlistmodel.h"
@@ -16,6 +17,7 @@
 #include <KStandardAction>
 #include <KXMLGUIFactory>
 
+#include <QApplication>
 #include <QIcon>
 #include <QImage>
 #include <QLabel>
@@ -364,5 +366,12 @@ private Q_SLOTS:
     }
 };
 
-QTEST_MAIN(MainWindowTest)
+int main(int argc, char *argv[])
+{
+    // The reader loads a MailView, as in the app.
+    Ui::MailView::registerScheme();
+    QApplication app(argc, argv);
+    MainWindowTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "mainwindowtest.moc"

@@ -4,6 +4,7 @@
 #include "readerview.h"
 
 #include "mail/labels.h"
+#include "mailview.h"
 
 #include <KLocalizedString>
 #include <KMessageWidget>
@@ -15,7 +16,6 @@
 #include <QScrollArea>
 #include <QStackedLayout>
 #include <QStyle>
-#include <QTextDocumentFragment>
 
 using namespace Qt::StringLiterals;
 
@@ -118,10 +118,20 @@ public:
     {
         m_state = Body::Shown;
         m_error->hide();
-        // HTML-only mail shows as its text until the WebEngine reader (#16).
-        m_body->setText(body.text.isEmpty() ? QTextDocumentFragment::fromHtml(body.html).toPlainText() : body.text);
-        m_body->setForegroundRole(QPalette::Text);
-        m_body->show();
+        if (body.html.isEmpty()) {
+            m_body->setText(body.text);
+            m_body->setForegroundRole(QPalette::Text);
+            m_body->show();
+            return;
+        }
+        // Created on demand: each view brings up a Chromium renderer. The
+        // loading line stays until the view has its height, so nothing jumps.
+        if (!m_html) {
+            m_html = new MailView(m_details);
+            connect(m_html, &MailView::rendered, m_body, &QWidget::hide);
+            m_details->layout()->addWidget(m_html);
+        }
+        m_html->setMessage(objectName(), body.html);
     }
 
     void showError(const QString &error)
@@ -167,6 +177,7 @@ private:
     QWidget *m_details;
     KMessageWidget *m_error;
     QLabel *m_body;
+    MailView *m_html = nullptr;
     bool m_expanded = false;
     Body m_state = Body::Missing;
 };
@@ -184,6 +195,15 @@ ReaderView::ReaderView(QWidget *parent)
 {
     setBackgroundRole(QPalette::Base);
     setAutoFillBackground(true);
+
+    // QtWebEngine draws through the GPU, and Qt rebuilds a window's native
+    // surface the first time such a view joins it: on Wayland the window
+    // closes and reopens. Loading a hidden view now, before the window is
+    // shown, has it created with that surface from the start, and starts
+    // Chromium before the first message needs it.
+    auto *warmUp = new MailView(this);
+    warmUp->hide();
+    warmUp->setMessage({}, {});
 
     auto *placeholderLayout = new QVBoxLayout(m_placeholder);
     placeholderLayout->addStretch();
