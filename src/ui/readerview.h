@@ -18,8 +18,9 @@ namespace KStream::Ui
 /// The conversation pane: subject, labels, then one card per message. Read
 /// messages start collapsed to a one-line snippet, as in Mimestream.
 ///
-/// Bodies are plain text until milestone 3 replaces them with the sandboxed
-/// WebEngine reader.
+/// A message without a body asks for it with bodyNeeded() the first time it
+/// is expanded. Bodies are plain text until milestone 3 replaces them with
+/// the sandboxed WebEngine reader.
 class ReaderView : public QWidget
 {
     Q_OBJECT
@@ -35,8 +36,17 @@ public:
     void updateLabels(const Mail::Thread &thread);
     void clear();
 
+    /// Shows a downloaded body; ignored once its conversation is closed.
+    void showBody(const QString &messageId, const Mail::Body &body);
+    /// Shows why a body could not be downloaded, with a way to retry.
+    void showBodyError(const QString &messageId, const QString &error);
+
     [[nodiscard]] QString threadId() const;
     [[nodiscard]] QString subject() const;
+
+Q_SIGNALS:
+    /// An expanded message has no body yet; answer with showBody() or showBodyError().
+    void bodyNeeded(const QString &messageId);
 
 private:
     QHash<QString, QString> m_labelNames;

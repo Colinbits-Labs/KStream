@@ -46,6 +46,7 @@ constexpr int Labels = 1;
 constexpr int Label = 1;
 constexpr int Threads = 10;
 constexpr int Thread = 10;
+constexpr int Message = 5;
 constexpr int History = 2;
 }
 
@@ -268,6 +269,17 @@ QCoro::Task<Result<QJsonObject>> Client::thread(QString id)
         query.addQueryItem(u"metadataHeaders"_s, QString::fromLatin1(name));
     }
     co_return co_await get(u"threads/"_s + id, query, Cost::Thread);
+}
+
+QCoro::Task<Result<QByteArray>> Client::rawMessage(QString id)
+{
+    QUrlQuery query;
+    query.addQueryItem(u"format"_s, u"raw"_s);
+    const Result<QJsonObject> json = co_await get(u"messages/"_s + id, query, Cost::Message);
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    co_return QByteArray::fromBase64((*json)["raw"_L1].toString().toLatin1(), QByteArray::Base64UrlEncoding);
 }
 
 QCoro::Task<Result<HistoryPage>> Client::history(QString startHistoryId, QString pageToken)

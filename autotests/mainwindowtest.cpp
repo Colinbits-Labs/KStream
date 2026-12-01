@@ -12,11 +12,13 @@
 
 #include <KActionCollection>
 #include <KLocalizedString>
+#include <KMessageWidget>
 #include <KStandardAction>
 #include <KXMLGUIFactory>
 
 #include <QIcon>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSignalSpy>
@@ -107,6 +109,49 @@ private Q_SLOTS:
 
         sidebar.setLabelCounts({{L::Inbox, {.threadsTotal = 900, .threadsUnread = 42}}});
         QCOMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 42);
+    }
+
+    void readerAsksForEachMissingBodyOnce()
+    {
+        Mail::Thread thread{.id = u"t"_s, .subject = u"Hello"_s, .messages = {}};
+        for (const auto &id : {u"m0"_s, u"m1"_s}) {
+            thread.messages.append({.id = id, .from = {}, .to = {}, .date = {}, .snippet = {}, .body = {}, .labelIds = {L::Inbox}});
+        }
+        Ui::ReaderView reader;
+        reader.resize(600, 400);
+        reader.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&reader));
+        QSignalSpy needed(&reader, &Ui::ReaderView::bodyNeeded);
+        const auto toggle = [](QWidget *card) {
+            QTest::mouseClick(card, Qt::LeftButton, {}, QPoint(card->width() / 2, 4));
+        };
+
+        // Only the latest message starts expanded.
+        reader.setThread(thread);
+        QCOMPARE(needed.count(), 1);
+        QCOMPARE(needed.at(0).at(0).toString(), u"m1"_s);
+
+        reader.showBody(u"m1"_s, {.text = u"Hi there"_s, .html = {}});
+        auto *latest = reader.findChild<QWidget *>(u"m1"_s);
+        toggle(latest);
+        toggle(latest);
+        QCOMPARE(needed.count(), 1);
+        const QList<QLabel *> labels = latest->findChildren<QLabel *>();
+        QVERIFY(std::ranges::any_of(labels, [](const QLabel *label) {
+            return label->text() == u"Hi there"_s && label->isVisible();
+        }));
+
+        auto *first = reader.findChild<QWidget *>(u"m0"_s);
+        toggle(first);
+        QCOMPARE(needed.count(), 2);
+        QCOMPARE(needed.at(1).at(0).toString(), u"m0"_s);
+
+        reader.showBodyError(u"m0"_s, u"Network unreachable"_s);
+        auto *error = first->findChild<KMessageWidget *>();
+        QVERIFY(error->text().contains(u"Network unreachable"_s));
+        error->actions().constFirst()->trigger();
+        QCOMPARE(needed.count(), 3);
+        QVERIFY(error->isHidden());
     }
 
     void categoriesHoldAllTheirMail()

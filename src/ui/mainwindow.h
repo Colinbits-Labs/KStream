@@ -109,6 +109,8 @@ private:
     /// that is not already loading.
     void updatePaging();
     [[nodiscard]] bool isLoadingCurrentMailbox() const;
+    /// Downloads a message's body into the reader.
+    QCoro::Task<> loadBody(QString messageId);
     /// @p quiet keeps it out of the activity footer, for background updates.
     QCoro::Task<> loadCounts(bool quiet = false);
     /// Starts the timer for the next live update, if signed in.

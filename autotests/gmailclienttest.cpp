@@ -50,6 +50,15 @@ private Q_SLOTS:
         QCOMPARE(labels->at(1)[u"name"_s].toString(), u"Bills"_s);
     }
 
+    void rawMessageDecodesTheSource()
+    {
+        auto c = client();
+        const auto raw = QCoro::waitFor(c.rawMessage(u"18c0ffee0000a001"_s));
+        QVERIFY(raw.has_value());
+        QCOMPARE(*raw, fixture(u"alternative.eml"_s));
+        QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"format"_s), u"raw"_s);
+    }
+
     void threadsFollowsPageTokens()
     {
         auto c = client();

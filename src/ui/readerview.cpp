@@ -6,6 +6,7 @@
 #include "mail/labels.h"
 
 #include <KLocalizedString>
+#include <KMessageWidget>
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -14,6 +15,7 @@
 #include <QScrollArea>
 #include <QStackedLayout>
 #include <QStyle>
+#include <QTextDocumentFragment>
 
 using namespace Qt::StringLiterals;
 
@@ -39,14 +41,16 @@ QString recipients(const Mail::Message &message)
 }
 
 /// One message in the conversation; clicking the header toggles the body.
+/// Its object name is the message id, so a downloaded body can find it.
 class MessageCard : public QFrame
 {
     Q_OBJECT
 
 public:
-    MessageCard(const Mail::Message &message, bool expanded, QWidget *parent)
+    MessageCard(const Mail::Message &message, QWidget *parent)
         : QFrame(parent)
     {
+        setObjectName(message.id);
         setFrameShape(QFrame::StyledPanel);
         setBackgroundRole(QPalette::Base);
         setAutoFillBackground(true);
@@ -78,15 +82,58 @@ public:
         details->setContentsMargins(0, 0, 0, 0);
         details->setSpacing(gap);
         details->addWidget(mutedLabel(recipients(message), m_details));
-        auto *body = new QLabel(message.body, m_details);
-        body->setTextFormat(Qt::PlainText);
-        body->setWordWrap(true);
-        body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        details->addWidget(body);
+        m_error = new KMessageWidget(m_details);
+        m_error->setMessageType(KMessageWidget::Error);
+        m_error->setCloseButtonVisible(false);
+        m_error->setWordWrap(true);
+        auto *retry = new QAction(QIcon::fromTheme(u"view-refresh"_s), i18nc("@action:button", "Retry"), m_error);
+        connect(retry, &QAction::triggered, this, &MessageCard::requestBody);
+        m_error->addAction(retry);
+        m_error->hide();
+        details->addWidget(m_error);
+        m_body = new QLabel(m_details);
+        m_body->setTextFormat(Qt::PlainText);
+        m_body->setWordWrap(true);
+        m_body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        details->addWidget(m_body);
         layout->addWidget(m_details);
 
-        setExpanded(expanded);
+        if (message.body) {
+            showBody(*message.body);
+        }
     }
+
+    void setExpanded(bool expanded)
+    {
+        m_expanded = expanded;
+        m_details->setVisible(expanded);
+        m_snippet->setVisible(!expanded);
+        setCursor(expanded ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        if (expanded && m_state == Body::Missing) {
+            requestBody();
+        }
+    }
+
+    void showBody(const Mail::Body &body)
+    {
+        m_state = Body::Shown;
+        m_error->hide();
+        // HTML-only mail shows as its text until the WebEngine reader (#16).
+        m_body->setText(body.text.isEmpty() ? QTextDocumentFragment::fromHtml(body.html).toPlainText() : body.text);
+        m_body->setForegroundRole(QPalette::Text);
+        m_body->show();
+    }
+
+    void showError(const QString &error)
+    {
+        m_state = Body::Failed;
+        m_body->hide();
+        m_error->setText(i18nc("@info", "Could not download this message: %1", error));
+        m_error->animatedShow();
+    }
+
+Q_SIGNALS:
+    void bodyNeeded(const QString &messageId);
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override
@@ -99,17 +146,29 @@ protected:
     }
 
 private:
-    void setExpanded(bool expanded)
+    enum class Body {
+        Missing,
+        Loading,
+        Shown,
+        Failed,
+    };
+
+    void requestBody()
     {
-        m_expanded = expanded;
-        m_details->setVisible(expanded);
-        m_snippet->setVisible(!expanded);
-        setCursor(expanded ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        m_state = Body::Loading;
+        m_error->hide();
+        m_body->setText(i18nc("@info:status", "Loading message…"));
+        m_body->setForegroundRole(QPalette::PlaceholderText);
+        m_body->show();
+        Q_EMIT bodyNeeded(objectName());
     }
 
     QLabel *m_snippet;
     QWidget *m_details;
+    KMessageWidget *m_error;
+    QLabel *m_body;
     bool m_expanded = false;
+    Body m_state = Body::Missing;
 };
 
 }
@@ -182,8 +241,10 @@ void ReaderView::setThread(const Mail::Thread &thread)
     qDeleteAll(m_conversation->findChildren<MessageCard *>(Qt::FindDirectChildrenOnly));
     for (qsizetype i = 0; i < thread.messages.size(); ++i) {
         const auto &message = thread.messages.at(i);
-        const bool expanded = message.hasLabel(Mail::Labels::Unread) || i == thread.messages.size() - 1;
-        m_messages->addWidget(new MessageCard(message, expanded, m_conversation));
+        auto *card = new MessageCard(message, m_conversation);
+        connect(card, &MessageCard::bodyNeeded, this, &ReaderView::bodyNeeded);
+        m_messages->addWidget(card);
+        card->setExpanded(message.hasLabel(Mail::Labels::Unread) || i == thread.messages.size() - 1);
     }
     m_stack->setCurrentIndex(1);
 }
@@ -205,6 +266,20 @@ void ReaderView::clear()
 {
     m_threadId.clear();
     m_stack->setCurrentIndex(0);
+}
+
+void ReaderView::showBody(const QString &messageId, const Mail::Body &body)
+{
+    if (auto *card = m_conversation->findChild<MessageCard *>(messageId, Qt::FindDirectChildrenOnly)) {
+        card->showBody(body);
+    }
+}
+
+void ReaderView::showBodyError(const QString &messageId, const QString &error)
+{
+    if (auto *card = m_conversation->findChild<MessageCard *>(messageId, Qt::FindDirectChildrenOnly)) {
+        card->showError(error);
+    }
 }
 
 QString ReaderView::threadId() const

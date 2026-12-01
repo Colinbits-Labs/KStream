@@ -7,6 +7,7 @@
 #include "gmail/parse.h"
 #include "mail/labels.h"
 #include "mailboxbanner.h"
+#include "mime/body.h"
 #include "newmailnotifier.h"
 #include "readerview.h"
 #include "sidebar.h"
@@ -180,6 +181,9 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
         updateActions();
         showCurrentThread();
     });
+    connect(m_reader, &ReaderView::bodyNeeded, this, [this](const QString &messageId) {
+        QCoro::connect(loadBody(messageId), this, [] { });
+    });
     connect(m_threads, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &topLeft, const QModelIndex &bottomRight) {
         updateActions();
         for (int row = topLeft.row(); row <= bottomRight.row(); ++row) {
@@ -325,6 +329,20 @@ QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load 
     if (load != Load::Newest || !m_pageTokens.contains(labelIds)) {
         m_pageTokens.insert(labelIds, page->nextPageToken);
     }
+}
+
+QCoro::Task<> MainWindow::loadBody(QString messageId)
+{
+    const QString email = m_account->email();
+    const Gmail::Result<QByteArray> raw = co_await m_account->client().rawMessage(messageId);
+    if (m_account->email() != email) {
+        co_return;
+    }
+    if (!raw) {
+        m_reader->showBodyError(messageId, raw.error().message);
+        co_return;
+    }
+    m_reader->showBody(messageId, Mime::parseBody(*raw));
 }
 
 QCoro::Task<> MainWindow::loadCounts(bool quiet)

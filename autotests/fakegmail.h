@@ -86,6 +86,12 @@ public:
             thread.insert(u"id"_s, id);
             return {thread};
         });
+        // Every id gets alternative.eml, the way format=raw wraps it.
+        m_server.route(u"/gmail/v1/users/me/messages/<arg>"_s, [this](const QString &id, const QHttpServerRequest &request) -> QHttpServerResponse {
+            queries.append(request.query());
+            const QByteArray raw = fixture(u"alternative.eml"_s).toBase64(QByteArray::Base64UrlEncoding);
+            return {QJsonObject{{u"id"_s, id}, {u"raw"_s, QString::fromLatin1(raw)}}};
+        });
         // startHistoryId=1 has expired; "paged" continues on a second page,
         // where a message arrives in the "deleted" thread.
         m_server.route(u"/gmail/v1/users/me/history"_s, [this](const QHttpServerRequest &request) -> QHttpServerResponse {
