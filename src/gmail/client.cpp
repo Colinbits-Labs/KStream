@@ -47,6 +47,7 @@ constexpr int Label = 1;
 constexpr int Threads = 10;
 constexpr int Thread = 10;
 constexpr int Message = 5;
+constexpr int Attachment = 5;
 constexpr int History = 2;
 }
 
@@ -145,10 +146,28 @@ Client::Client(QNetworkAccessManager *network, TokenSource tokens, QUrl baseUrl,
 {
 }
 
-QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int cost)
+void Transfer::cancel()
+{
+    m_cancelled = true;
+    Q_EMIT cancelRequested();
+}
+
+bool Transfer::isCancelled() const
+{
+    return m_cancelled;
+}
+
+QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int cost, QPointer<Transfer> transfer)
 {
     QUrl url = m_baseUrl.resolved(QUrl(path));
     url.setQuery(query);
+
+    // A destroyed transfer counts as cancelled: whoever wanted the data is gone.
+    const bool tracked = transfer;
+    const auto cancelled = [&] {
+        return tracked && (!transfer || transfer->isCancelled());
+    };
+    const Error stopped{.kind = Error::Kind::Cancelled, .message = i18n("The download was cancelled.")};
 
     bool refreshed = false;
     int retries = 0;
@@ -160,10 +179,21 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int 
         if (!token) {
             co_return std::unexpected(token.error());
         }
+        if (cancelled()) {
+            co_return std::unexpected(stopped);
+        }
         QNetworkRequest request(url);
         request.setRawHeader("Authorization", "Bearer " + token->toUtf8());
         const std::unique_ptr<QNetworkReply, DeleteLater> reply(m_network->get(request));
+        if (transfer) {
+            QObject::connect(reply.get(), &QNetworkReply::downloadProgress, transfer, &Transfer::progress);
+            QObject::connect(transfer, &Transfer::cancelRequested, reply.get(), &QNetworkReply::abort);
+            QObject::connect(transfer, &QObject::destroyed, reply.get(), &QNetworkReply::abort);
+        }
         co_await reply.get();
+        if (cancelled()) {
+            co_return std::unexpected(stopped);
+        }
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == Unauthorized && !refreshed) {
@@ -177,6 +207,9 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int 
         const bool rateLimited = isRateLimited(status, body);
         if ((rateLimited || status >= ServerError) && retries + 1 < MaxAttempts) {
             co_await m_timing.sleep(retryDelay(retries++, *reply));
+            if (cancelled()) {
+                co_return std::unexpected(stopped);
+            }
             continue;
         }
         if (rateLimited) {
@@ -271,15 +304,20 @@ QCoro::Task<Result<QJsonObject>> Client::thread(QString id)
     co_return co_await get(u"threads/"_s + id, query, Cost::Thread);
 }
 
-QCoro::Task<Result<QByteArray>> Client::rawMessage(QString id)
+QCoro::Task<Result<QJsonObject>> Client::message(QString id)
 {
     QUrlQuery query;
-    query.addQueryItem(u"format"_s, u"raw"_s);
-    const Result<QJsonObject> json = co_await get(u"messages/"_s + id, query, Cost::Message);
+    query.addQueryItem(u"format"_s, u"full"_s);
+    co_return co_await get(u"messages/"_s + id, query, Cost::Message);
+}
+
+QCoro::Task<Result<QByteArray>> Client::attachment(QString messageId, QString attachmentId, QPointer<Transfer> transfer)
+{
+    const Result<QJsonObject> json = co_await get(u"messages/%1/attachments/%2"_s.arg(messageId, attachmentId), {}, Cost::Attachment, transfer);
     if (!json) {
         co_return std::unexpected(json.error());
     }
-    co_return QByteArray::fromBase64((*json)["raw"_L1].toString().toLatin1(), QByteArray::Base64UrlEncoding);
+    co_return QByteArray::fromBase64((*json)["data"_L1].toString().toLatin1(), QByteArray::Base64UrlEncoding);
 }
 
 QCoro::Task<Result<HistoryPage>> Client::history(QString startHistoryId, QString pageToken)

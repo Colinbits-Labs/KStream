@@ -6,6 +6,8 @@
 #include <KMime/Types>
 
 #include <QJsonArray>
+#include <QRegularExpression>
+#include <QStringDecoder>
 #include <QTextDocumentFragment>
 
 #include <algorithm>
@@ -41,6 +43,80 @@ QList<Mail::Contact> contacts(const QString &value)
     return list;
 }
 
+/// A text part's bytes in its declared charset. Gmail undoes the transfer
+/// encoding (base64, quoted-printable) but leaves the charset alone.
+QString decodedText(const QJsonObject &part)
+{
+    const QByteArray bytes = QByteArray::fromBase64(part["body"_L1]["data"_L1].toString().toLatin1(), QByteArray::Base64UrlEncoding);
+    static const QRegularExpression charsetParameter(uR"(charset\s*=\s*"?([^";\s]+))"_s, QRegularExpression::CaseInsensitiveOption);
+    const QString charset = charsetParameter.match(header(part["headers"_L1].toArray(), "Content-Type"_L1)).captured(1);
+    // RFC 2045 says us-ascii when undeclared; UTF-8 reads that the same and
+    // copes with the senders who send UTF-8 without saying so.
+    QStringDecoder decoder(charset.isEmpty() ? "UTF-8" : charset.toLatin1().constData());
+    if (!decoder.isValid()) {
+        decoder = QStringDecoder(QStringDecoder::Utf8);
+    }
+    return decoder.decode(bytes);
+}
+
+/// A message's parts as found, before inline images are told apart from
+/// attachments, which needs the whole HTML.
+struct Parts {
+    Mail::Body body;
+    /// Each attachment's Content-ID, empty if it has none.
+    QStringList contentIds;
+};
+
+void collect(const QJsonObject &part, Parts &parts)
+{
+    const QString mimeType = part["mimeType"_L1].toString().toLower();
+    if (mimeType.startsWith("multipart/"_L1)) {
+        const QJsonArray children = part["parts"_L1].toArray();
+        for (const auto &child : children) {
+            collect(child.toObject(), parts);
+        }
+        return;
+    }
+    const QJsonArray headers = part["headers"_L1].toArray();
+    const QString filename = part["filename"_L1].toString();
+    const bool attached = header(headers, "Content-Disposition"_L1).trimmed().startsWith("attachment"_L1, Qt::CaseInsensitive);
+    // A part without a Content-Type is text/plain (RFC 2045, section 5.2).
+    const bool plain = mimeType.isEmpty() || mimeType == "text/plain"_L1;
+    const bool html = mimeType == "text/html"_L1;
+    if (filename.isEmpty() && !attached && (plain || html)) {
+        if (plain && parts.body.text.isEmpty()) {
+            parts.body.text = decodedText(part);
+        } else if (html && parts.body.html.isEmpty()) {
+            parts.body.html = decodedText(part);
+        }
+        return;
+    }
+    parts.body.attachments.append({
+        .id = part["body"_L1]["attachmentId"_L1].toString(),
+        .name = filename,
+        .mimeType = mimeType,
+        .size = part["body"_L1]["size"_L1].toInteger(),
+    });
+    // Content-ID: <map@example>, referenced from HTML as cid:map@example.
+    parts.contentIds.append(attached ? QString() : header(headers, "Content-ID"_L1).trimmed().remove(u'<').remove(u'>'));
+}
+
+}
+
+Mail::Body parseBody(const QJsonObject &message)
+{
+    Parts parts;
+    collect(message["payload"_L1].toObject(), parts);
+    // As in Gmail, a part is shown in place only if the HTML refers to it;
+    // Apple Mail and Outlook send ordinary files inline with a Content-ID too.
+    Mail::Body &body = parts.body;
+    for (qsizetype i = body.attachments.size() - 1; i >= 0; --i) {
+        const QString &contentId = parts.contentIds.at(i);
+        if (!contentId.isEmpty() && body.html.contains(u"cid:"_s + contentId, Qt::CaseInsensitive)) {
+            body.attachments.removeAt(i);
+        }
+    }
+    return body;
 }
 
 Mail::Message parseMessage(const QJsonObject &message)

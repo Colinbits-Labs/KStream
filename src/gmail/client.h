@@ -10,6 +10,8 @@
 #include <QCoroTask>
 #include <QCoroTimer>
 #include <QJsonObject>
+#include <QObject>
+#include <QPointer>
 #include <QStringList>
 #include <QUrl>
 #include <QUrlQuery>
@@ -19,7 +21,6 @@
 #include <memory>
 
 class QNetworkAccessManager;
-class QObject;
 
 namespace KStream::Gmail
 {
@@ -64,6 +65,26 @@ struct HistoryPage {
     QString nextPageToken;
 };
 
+/// Follows one long download and lets the user stop it. Destroying the
+/// Transfer stops the download too, so one owned by a widget ends with it.
+class Transfer : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+
+    void cancel();
+    [[nodiscard]] bool isCancelled() const;
+
+Q_SIGNALS:
+    void progress(qint64 received, qint64 total);
+    void cancelRequested();
+
+private:
+    bool m_cancelled = false;
+};
+
 /// How a Client reads the time and waits; tests pass a fake clock. Outside
 /// Client because a nested struct's member initializers cannot be used in a
 /// default argument of the class that encloses it.
@@ -96,7 +117,9 @@ public:
     /// of the user's quota (see Gmail's quota table). Retries once with a
     /// refreshed token if rejected as unauthorized, and up to four times with
     /// growing delays if rate limited or Gmail fails with a server error.
-    [[nodiscard]] QCoro::Task<Result<QJsonObject>> get(QString path, QUrlQuery query, int cost);
+    /// A @p transfer, if given, reports progress and can cancel the request,
+    /// which then fails with Error::Kind::Cancelled.
+    [[nodiscard]] QCoro::Task<Result<QJsonObject>> get(QString path, QUrlQuery query, int cost, QPointer<Transfer> transfer = {});
 
     [[nodiscard]] QCoro::Task<Result<Profile>> profile();
     /// Every label, system and user, as raw Label resources (see parse.h).
@@ -110,8 +133,12 @@ public:
     /// One thread with its messages' labels and headers but no bodies, as the
     /// raw Thread resource (see parse.h).
     [[nodiscard]] QCoro::Task<Result<QJsonObject>> thread(QString id);
-    /// One message as its RFC 822 source, ready for KMime.
-    [[nodiscard]] QCoro::Task<Result<QByteArray>> rawMessage(QString id);
+    /// One message with its MIME structure and text parts, as the raw
+    /// Message resource (see parseBody() in parse.h). Attachments are only
+    /// described; attachment() downloads them.
+    [[nodiscard]] QCoro::Task<Result<QJsonObject>> message(QString id);
+    /// The contents of one attachment of message @p messageId.
+    [[nodiscard]] QCoro::Task<Result<QByteArray>> attachment(QString messageId, QString attachmentId, QPointer<Transfer> transfer);
     /// Mailbox changes since @p startHistoryId. Fails with Error::Kind::NotFound
     /// once Gmail has expired that id, which calls for a full resync.
     [[nodiscard]] QCoro::Task<Result<HistoryPage>> history(QString startHistoryId, QString pageToken);

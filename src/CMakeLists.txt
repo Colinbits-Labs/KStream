@@ -14,7 +14,6 @@ target_sources(kstreamcore PRIVATE
     gmail/error.h
     gmail/parse.cpp gmail/parse.h
     gmail/quota.cpp gmail/quota.h
-    mime/body.cpp mime/body.h
     sync/historysync.cpp sync/historysync.h
     sync/mailboxloader.cpp sync/mailboxloader.h
     ui/mailview.cpp ui/mailview.h
@@ -58,6 +57,7 @@ target_link_libraries(kstreamcore PUBLIC
     KF6::ConfigWidgets
     KF6::CoreAddons
     KF6::I18n
+    KF6::KIOWidgets
     KF6::Mime
     KF6::Notifications
     KF6::WidgetsAddons

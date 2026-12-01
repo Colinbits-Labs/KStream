@@ -7,7 +7,6 @@
 #include "gmail/parse.h"
 #include "mail/labels.h"
 #include "mailboxbanner.h"
-#include "mime/body.h"
 #include "newmailnotifier.h"
 #include "readerview.h"
 #include "remoteimages.h"
@@ -185,6 +184,13 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     connect(m_reader, &ReaderView::bodyNeeded, this, [this](const QString &messageId) {
         QCoro::connect(loadBody(messageId), this, [] { });
     });
+    connect(m_reader, &ReaderView::attachmentNeeded, this, [this](const QString &messageId, const QString &attachmentId, Gmail::Transfer *transfer) {
+        if (!m_account) {
+            m_reader->showAttachmentError(messageId, attachmentId, i18n("The demo mailbox has no attachment contents."));
+            return;
+        }
+        QCoro::connect(loadAttachment(messageId, attachmentId, transfer), this, [] { });
+    });
     connect(m_threads, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &topLeft, const QModelIndex &bottomRight) {
         updateActions();
         for (int row = topLeft.row(); row <= bottomRight.row(); ++row) {
@@ -335,15 +341,32 @@ QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load 
 QCoro::Task<> MainWindow::loadBody(QString messageId)
 {
     const QString email = m_account->email();
-    const Gmail::Result<QByteArray> raw = co_await m_account->client().rawMessage(messageId);
+    const Gmail::Result<QJsonObject> message = co_await m_account->client().message(messageId);
     if (m_account->email() != email) {
         co_return;
     }
-    if (!raw) {
-        m_reader->showBodyError(messageId, raw.error().message);
+    if (!message) {
+        m_reader->showBodyError(messageId, message.error().message);
         co_return;
     }
-    m_reader->showBody(messageId, Mime::parseBody(*raw));
+    m_reader->showBody(messageId, Gmail::parseBody(*message));
+}
+
+QCoro::Task<> MainWindow::loadAttachment(QString messageId, QString attachmentId, QPointer<Gmail::Transfer> transfer)
+{
+    const QString email = m_account->email();
+    const Gmail::Result<QByteArray> data = co_await m_account->client().attachment(messageId, attachmentId, transfer);
+    if (m_account->email() != email) {
+        co_return;
+    }
+    if (!data) {
+        // The user stopped it and already sees that.
+        if (data.error().kind != Gmail::Error::Kind::Cancelled) {
+            m_reader->showAttachmentError(messageId, attachmentId, data.error().message);
+        }
+        co_return;
+    }
+    m_reader->showAttachment(messageId, attachmentId, *data);
 }
 
 QCoro::Task<> MainWindow::loadCounts(bool quiet)

@@ -1,0 +1,154 @@
+{
+  "id": "18c0ffee0000a001",
+  "threadId": "18c0ffee0000a000",
+  "labelIds": [
+    "INBOX"
+  ],
+  "snippet": "Grüße from Lisbon",
+  "payload": {
+    "partId": "",
+    "mimeType": "multipart/mixed",
+    "filename": "",
+    "headers": [
+      {
+        "name": "Subject",
+        "value": "Trip report"
+      },
+      {
+        "name": "Content-Type",
+        "value": "multipart/mixed; boundary=\"outer\""
+      }
+    ],
+    "body": {
+      "size": 0
+    },
+    "parts": [
+      {
+        "partId": "0",
+        "mimeType": "multipart/alternative",
+        "filename": "",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "multipart/alternative; boundary=\"inner\""
+          }
+        ],
+        "body": {
+          "size": 0
+        },
+        "parts": [
+          {
+            "partId": "0.0",
+            "mimeType": "text/plain",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=\"UTF-8\""
+              },
+              {
+                "name": "Content-Transfer-Encoding",
+                "value": "quoted-printable"
+              }
+            ],
+            "body": {
+              "size": 22,
+              "data": "R3LDvMOfZSBmcm9tIExpc2Jvbgo"
+            }
+          },
+          {
+            "partId": "0.1",
+            "mimeType": "text/html",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=UTF-8"
+              },
+              {
+                "name": "Content-Transfer-Encoding",
+                "value": "base64"
+              }
+            ],
+            "body": {
+              "size": 40,
+              "data": "PHA-R3LDvMOfZSBmcm9tIDxiPkxpc2JvbjwvYj48L3A-PGltZyBzcmM9ImNpZDptYXBAdHJpcC5leGFtcGxlIj4"
+            }
+          }
+        ]
+      },
+      {
+        "partId": "1",
+        "mimeType": "image/png",
+        "filename": "map.png",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "image/png; name=\"map.png\""
+          },
+          {
+            "name": "Content-Disposition",
+            "value": "inline; filename=\"map.png\""
+          },
+          {
+            "name": "Content-ID",
+            "value": "<map@trip.example>"
+          }
+        ],
+        "body": {
+          "attachmentId": "ANGjdJ-map",
+          "size": 2048
+        }
+      },
+      {
+        "partId": "2",
+        "mimeType": "application/pdf",
+        "filename": "Itinerary.pdf",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/pdf; name=\"Itinerary.pdf\""
+          },
+          {
+            "name": "Content-Disposition",
+            "value": "attachment; filename=\"Itinerary.pdf\""
+          },
+          {
+            "name": "Content-Transfer-Encoding",
+            "value": "base64"
+          }
+        ],
+        "body": {
+          "attachmentId": "ANGjdJ-itinerary",
+          "size": 48213
+        }
+      },
+      {
+        "partId": "3",
+        "mimeType": "application/pdf",
+        "filename": "Floor plan.pdf",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/pdf; name=\"Floor plan.pdf\""
+          },
+          {
+            "name": "Content-Disposition",
+            "value": "inline; filename=\"Floor plan.pdf\""
+          },
+          {
+            "name": "Content-ID",
+            "value": "<plan@trip.example>"
+          }
+        ],
+        "body": {
+          "attachmentId": "ANGjdJ-plan",
+          "size": 91234
+        }
+      }
+    ]
+  },
+  "sizeEstimate": 51000,
+  "historyId": "98765",
+  "internalDate": "1764500000000"
+}
