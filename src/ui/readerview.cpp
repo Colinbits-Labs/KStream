@@ -3,20 +3,36 @@
 
 #include "readerview.h"
 
+#include "gmail/client.h"
 #include "mail/labels.h"
 #include "mailview.h"
 #include "remoteimages.h"
 
+#include <KFormat>
+#include <KIO/JobUiDelegateFactory>
+#include <KIO/OpenUrlJob>
+#include <KIO/StoredTransferJob>
+#include <KJobWidgets>
 #include <KLocalizedString>
 #include <KMessageWidget>
 
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QMenu>
+#include <QMimeDatabase>
 #include <QMouseEvent>
+#include <QPointer>
+#include <QProgressBar>
 #include <QScrollArea>
 #include <QStackedLayout>
+#include <QStandardPaths>
 #include <QStyle>
+#include <QTemporaryDir>
+#include <QToolButton>
 
 using namespace Qt::StringLiterals;
 
@@ -39,6 +55,30 @@ QString recipients(const Mail::Message &message)
         names.append(contact.displayName());
     }
     return i18nc("@info message recipients", "to %1", names.join(u", "_s));
+}
+
+QString attachmentKey(const QString &messageId, const QString &attachmentId)
+{
+    return messageId + u'/' + attachmentId;
+}
+
+ReaderView::AttachmentHandlers kioHandlers()
+{
+    return {
+        .saveLocation =
+            [](QWidget *parent, const QString &name) {
+                const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+                return QFileDialog::getSaveFileUrl(parent, i18nc("@title:window", "Save Attachment"), QUrl::fromLocalFile(QDir(downloads).filePath(name)));
+            },
+        // OpenUrlJob never runs executables unless told to, so an attached
+        // program or script opens as a file or not at all.
+        .open =
+            [](QWidget *parent, const QUrl &file, const QString &mimeType) {
+                auto *job = new KIO::OpenUrlJob(file, mimeType);
+                job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, parent));
+                job->start();
+            },
+    };
 }
 
 /// One message in the conversation; clicking the header toggles the body.
@@ -84,6 +124,32 @@ public:
         details->setContentsMargins(0, 0, 0, 0);
         details->setSpacing(gap);
         details->addWidget(mutedLabel(recipients(message), m_details));
+        m_attachments = new QWidget(m_details);
+        auto *attachments = new QVBoxLayout(m_attachments);
+        attachments->setContentsMargins(0, 0, 0, 0);
+        attachments->setSpacing(gap / 2);
+        m_attachments->hide();
+        details->addWidget(m_attachments);
+        m_download = new QWidget(m_details);
+        auto *download = new QHBoxLayout(m_download);
+        download->setContentsMargins(0, 0, 0, 0);
+        m_progress = new QProgressBar(m_download);
+        download->addWidget(m_progress);
+        auto *cancel = new QToolButton(m_download);
+        cancel->setIcon(QIcon::fromTheme(u"dialog-cancel"_s));
+        cancel->setToolTip(i18nc("@info:tooltip", "Stop downloading"));
+        connect(cancel, &QToolButton::clicked, this, [this] {
+            m_transfer->cancel();
+            finishDownload();
+        });
+        download->addWidget(cancel);
+        m_download->hide();
+        details->addWidget(m_download);
+        m_attachmentError = new KMessageWidget(m_details);
+        m_attachmentError->setMessageType(KMessageWidget::Error);
+        m_attachmentError->setWordWrap(true);
+        m_attachmentError->hide();
+        details->addWidget(m_attachmentError);
         m_error = new KMessageWidget(m_details);
         m_error->setMessageType(KMessageWidget::Error);
         m_error->setCloseButtonVisible(false);
@@ -135,6 +201,7 @@ public:
     {
         m_state = Body::Shown;
         m_error->hide();
+        showAttachments(body.attachments);
         if (body.html.isEmpty()) {
             m_body->setText(body.text);
             m_body->setForegroundRole(QPalette::Text);
@@ -173,6 +240,40 @@ public:
         m_html->setMessage(objectName(), m_htmlBody, true);
     }
 
+    /// Shows download progress until finishDownload(); the returned
+    /// Transfer stops the download when cancelled.
+    Gmail::Transfer *startDownload()
+    {
+        m_attachmentError->hide();
+        m_attachments->setEnabled(false);
+        m_progress->setRange(0, 0);
+        m_download->show();
+        m_transfer = new Gmail::Transfer(this);
+        connect(m_transfer, &Gmail::Transfer::progress, m_progress, [this](qint64 received, qint64 total) {
+            if (total > 0) {
+                m_progress->setRange(0, 100);
+                m_progress->setValue(static_cast<int>(received * 100 / total));
+            }
+        });
+        return m_transfer;
+    }
+
+    void finishDownload()
+    {
+        m_download->hide();
+        m_attachments->setEnabled(true);
+        if (m_transfer) {
+            m_transfer->deleteLater();
+        }
+    }
+
+    void showAttachmentError(const QString &error)
+    {
+        finishDownload();
+        m_attachmentError->setText(i18nc("@info", "Could not download the attachment: %1", error));
+        m_attachmentError->animatedShow();
+    }
+
     void showError(const QString &error)
     {
         m_state = Body::Failed;
@@ -184,6 +285,8 @@ public:
 Q_SIGNALS:
     void bodyNeeded(const QString &messageId);
     void senderTrusted(const QString &address);
+    void openRequested(const QString &messageId, const KStream::Mail::Attachment &attachment);
+    void saveRequested(const QString &messageId, const KStream::Mail::Attachment &attachment);
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override
@@ -203,6 +306,38 @@ private:
         Failed,
     };
 
+    void showAttachments(const QList<Mail::Attachment> &list)
+    {
+        qDeleteAll(m_attachments->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly));
+        const QMimeDatabase mimeTypes;
+        for (const auto &attachment : list) {
+            const QMimeType type = mimeTypes.mimeTypeForName(attachment.mimeType);
+            auto *button = new QToolButton(m_attachments);
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            button->setIcon(QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName(), QIcon::fromTheme(u"unknown"_s))));
+            const QString name = attachment.name.isEmpty() ? i18nc("@item an attachment without a file name", "Unnamed attachment") : attachment.name;
+            // Long names are shortened in the middle, which keeps the
+            // extension, so the button never widens the conversation.
+            const QString shortName = button->fontMetrics().elidedText(name, Qt::ElideMiddle, button->fontMetrics().averageCharWidth() * 40);
+            button->setText(i18nc("@action:button attachment name and size", "%1 (%2)", shortName, KFormat().formatByteSize(attachment.size)));
+            button->setToolTip(name);
+            button->setPopupMode(QToolButton::MenuButtonPopup);
+            const auto open = [this, attachment] {
+                Q_EMIT openRequested(objectName(), attachment);
+            };
+            connect(button, &QToolButton::clicked, this, open);
+            auto *menu = new QMenu(button);
+            menu->addAction(QIcon::fromTheme(u"document-open"_s), i18nc("@action:inmenu", "Open"), this, open);
+            menu->addAction(QIcon::fromTheme(u"document-save-as"_s), i18nc("@action:inmenu", "Save As…"), this, [this, attachment] {
+                Q_EMIT saveRequested(objectName(), attachment);
+            });
+            button->setMenu(menu);
+            m_attachments->layout()->addWidget(button);
+            m_attachments->layout()->setAlignment(button, Qt::AlignLeft);
+        }
+        m_attachments->setVisible(!list.isEmpty());
+    }
+
     void requestBody()
     {
         m_state = Body::Loading;
@@ -217,6 +352,11 @@ private:
     QWidget *m_details;
     KMessageWidget *m_error;
     QString m_sender;
+    QWidget *m_attachments;
+    QWidget *m_download;
+    QProgressBar *m_progress;
+    QPointer<Gmail::Transfer> m_transfer;
+    KMessageWidget *m_attachmentError;
     KMessageWidget *m_imagesBlocked;
     QLabel *m_body;
     MailView *m_html = nullptr;
@@ -226,10 +366,15 @@ private:
     Body m_state = Body::Missing;
 };
 
+MessageCard *cardFor(const QWidget *conversation, const QString &messageId)
+{
+    return conversation->findChild<MessageCard *>(messageId, Qt::FindDirectChildrenOnly);
+}
 }
 
 ReaderView::ReaderView(QWidget *parent)
     : QWidget(parent)
+    , m_handlers(kioHandlers())
     , m_stack(new QStackedLayout(this))
     , m_placeholder(new QWidget(this))
     , m_conversation(new QWidget)
@@ -296,8 +441,11 @@ void ReaderView::setLabelNames(QHash<QString, QString> labelNames)
     m_labelNames = std::move(labelNames);
 }
 
+ReaderView::~ReaderView() = default;
+
 void ReaderView::setThread(const Mail::Thread &thread)
 {
+    forgetAttachments();
     m_threadId = thread.id;
     m_subject->setText(thread.subject.isEmpty() ? i18nc("@info thread without a subject", "(no subject)") : thread.subject);
     updateLabels(thread);
@@ -308,6 +456,15 @@ void ReaderView::setThread(const Mail::Thread &thread)
         auto *card = new MessageCard(message, m_conversation);
         connect(card, &MessageCard::bodyNeeded, this, &ReaderView::bodyNeeded);
         connect(card, &MessageCard::senderTrusted, this, &ReaderView::loadRemoteImages);
+        connect(card, &MessageCard::openRequested, this, [this](const QString &messageId, const Mail::Attachment &attachment) {
+            fetchAttachment(messageId, attachment, {});
+        });
+        connect(card, &MessageCard::saveRequested, this, [this](const QString &messageId, const Mail::Attachment &attachment) {
+            const QUrl saveTo = m_handlers.saveLocation(this, attachment.name);
+            if (!saveTo.isEmpty()) {
+                fetchAttachment(messageId, attachment, saveTo);
+            }
+        });
         m_messages->addWidget(card);
         card->setExpanded(message.hasLabel(Mail::Labels::Unread) || i == thread.messages.size() - 1);
     }
@@ -339,22 +496,102 @@ void ReaderView::updateLabels(const Mail::Thread &thread)
 
 void ReaderView::clear()
 {
+    forgetAttachments();
     m_threadId.clear();
     m_stack->setCurrentIndex(0);
 }
 
 void ReaderView::showBody(const QString &messageId, const Mail::Body &body)
 {
-    if (auto *card = m_conversation->findChild<MessageCard *>(messageId, Qt::FindDirectChildrenOnly)) {
+    if (auto *card = cardFor(m_conversation, messageId)) {
         card->showBody(body);
     }
 }
 
 void ReaderView::showBodyError(const QString &messageId, const QString &error)
 {
-    if (auto *card = m_conversation->findChild<MessageCard *>(messageId, Qt::FindDirectChildrenOnly)) {
+    if (auto *card = cardFor(m_conversation, messageId)) {
         card->showError(error);
     }
+}
+
+void ReaderView::setAttachmentHandlers(AttachmentHandlers handlers)
+{
+    m_handlers = std::move(handlers);
+}
+
+void ReaderView::fetchAttachment(const QString &messageId, const Mail::Attachment &attachment, const QUrl &saveTo)
+{
+    const QString key = attachmentKey(messageId, attachment.id);
+    const PendingAttachment pending{.messageId = messageId, .attachment = attachment, .saveTo = saveTo};
+    if (const auto data = m_downloadedAttachments.constFind(key); data != m_downloadedAttachments.constEnd()) {
+        deliver(pending, *data);
+        return;
+    }
+    auto *card = cardFor(m_conversation, messageId);
+    m_pendingAttachments.insert(key, pending);
+    Q_EMIT attachmentNeeded(messageId, attachment.id, card->startDownload());
+}
+
+void ReaderView::showAttachment(const QString &messageId, const QString &attachmentId, const QByteArray &data)
+{
+    auto *card = cardFor(m_conversation, messageId);
+    const QString key = attachmentKey(messageId, attachmentId);
+    if (!card || !m_pendingAttachments.contains(key)) {
+        return;
+    }
+    card->finishDownload();
+    m_downloadedAttachments.insert(key, data);
+    deliver(m_pendingAttachments.take(key), data);
+}
+
+void ReaderView::showAttachmentError(const QString &messageId, const QString &attachmentId, const QString &error)
+{
+    auto *card = cardFor(m_conversation, messageId);
+    if (!card || !m_pendingAttachments.remove(attachmentKey(messageId, attachmentId))) {
+        return;
+    }
+    card->showAttachmentError(error);
+}
+
+void ReaderView::deliver(const PendingAttachment &pending, const QByteArray &data)
+{
+    if (!pending.saveTo.isEmpty()) {
+        // KIO, so the user can save to any place the file dialog offers,
+        // remote folders included. The dialog already asked about overwriting.
+        auto *job = KIO::storedPut(data, pending.saveTo, -1, KIO::Overwrite);
+        KJobWidgets::setWindow(job, window());
+        return;
+    }
+    if (!m_openedFiles) {
+        // The runtime directory is private to the user and cleared at logout.
+        m_openedFiles = std::make_unique<QTemporaryDir>(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + u"/kstream-XXXXXX"_s);
+    }
+    // A folder per file, so attachments with the same name do not collide.
+    const QDir folder(m_openedFiles->filePath(QString::number(++m_openedCount)));
+    folder.mkpath(u"."_s);
+    // The name comes from the sender; only its last component is a file name.
+    QString name = QFileInfo(pending.attachment.name).fileName();
+    if (name.isEmpty() || name == ".."_L1) {
+        name = i18nc("@info file name for an attachment without one", "attachment");
+    }
+    QFile file(folder.filePath(name));
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
+        if (auto *card = cardFor(m_conversation, pending.messageId)) {
+            card->showAttachmentError(file.errorString());
+        }
+        return;
+    }
+    file.close();
+    // Read-only, so nobody edits the copy thinking it saves back to the mail.
+    file.setPermissions(QFileDevice::ReadOwner);
+    m_handlers.open(this, QUrl::fromLocalFile(file.fileName()), pending.attachment.mimeType);
+}
+
+void ReaderView::forgetAttachments()
+{
+    m_pendingAttachments.clear();
+    m_downloadedAttachments.clear();
 }
 
 QString ReaderView::threadId() const

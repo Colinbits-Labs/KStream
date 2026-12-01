@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ui/mainwindow.h"
+
 #include "demo/demomailbox.h"
+#include "gmail/client.h"
 #include "mail/labels.h"
 #include "ui/mailboxbanner.h"
 #include "ui/mailview.h"
@@ -25,9 +27,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 
 #include <memory>
 
@@ -136,7 +141,7 @@ private Q_SLOTS:
         QCOMPARE(needed.count(), 1);
         QCOMPARE(needed.at(0).at(0).toString(), u"m1"_s);
 
-        reader.showBody(u"m1"_s, {.text = u"Hi there"_s, .html = {}});
+        reader.showBody(u"m1"_s, {.text = u"Hi there"_s, .html = {}, .attachments = {}});
         auto *latest = reader.findChild<QWidget *>(u"m1"_s);
         toggle(latest);
         toggle(latest);
@@ -152,11 +157,99 @@ private Q_SLOTS:
         QCOMPARE(needed.at(1).at(0).toString(), u"m0"_s);
 
         reader.showBodyError(u"m0"_s, u"Network unreachable"_s);
-        auto *error = first->findChild<KMessageWidget *>();
-        QVERIFY(error->text().contains(u"Network unreachable"_s));
+        const auto messages = first->findChildren<KMessageWidget *>();
+        const auto found = std::ranges::find_if(messages, [](const KMessageWidget *widget) {
+            return widget->text().contains(u"Network unreachable"_s);
+        });
+        QVERIFY(found != messages.end());
+        KMessageWidget *error = *found;
         error->actions().constFirst()->trigger();
         QCOMPARE(needed.count(), 3);
         QVERIFY(error->isHidden());
+    }
+
+    void attachmentsDownloadWhenOpenedOrSaved()
+    {
+        Mail::Thread thread{.id = u"t"_s, .subject = u"Trip"_s, .messages = {}};
+        thread.messages.append({.id = u"m0"_s, .from = {}, .to = {}, .date = {}, .snippet = {}, .body = {}, .labelIds = {L::Inbox}});
+        const Mail::Attachment itinerary{.id = u"att-1"_s, .name = u"Itinerary.pdf"_s, .mimeType = u"application/pdf"_s, .size = 48213};
+        const QByteArray contents("%PDF-1.7 itinerary");
+        QTemporaryDir downloads;
+        QList<QUrl> opened;
+        Ui::ReaderView reader;
+        reader.setAttachmentHandlers({
+            .saveLocation =
+                [&](QWidget *, const QString &name) {
+                    return QUrl::fromLocalFile(downloads.filePath(name));
+                },
+            .open =
+                [&](QWidget *, const QUrl &file, const QString &mimeType) {
+                    QCOMPARE(mimeType, u"application/pdf"_s);
+                    opened.append(file);
+                },
+        });
+        reader.show();
+        QSignalSpy needed(&reader, &Ui::ReaderView::attachmentNeeded);
+        reader.setThread(thread);
+        reader.showBody(u"m0"_s, {.text = u"See attached"_s, .html = {}, .attachments = {itinerary}});
+
+        // Looked up afresh: a new conversation rebuilds the cards.
+        const auto findButton = [&](const std::function<bool(const QToolButton *)> &match) -> QToolButton * {
+            const auto all = reader.findChildren<QToolButton *>();
+            const auto found = std::ranges::find_if(all, match);
+            return found == all.end() ? nullptr : *found;
+        };
+        const auto attachmentButton = [&] {
+            return findButton([](const QToolButton *b) {
+                return b->text().startsWith(u"Itinerary.pdf ("_s);
+            });
+        };
+        const auto stopButton = [&] {
+            return findButton([](const QToolButton *b) {
+                return b->toolTip() == u"Stop downloading"_s;
+            });
+        };
+        QToolButton *button = attachmentButton();
+        QVERIFY(button);
+        QVERIFY(button->isVisible());
+        QCOMPARE(needed.count(), 0);
+
+        // Opening downloads it, then hands a read-only local copy over.
+        button->click();
+        QCOMPARE(needed.count(), 1);
+        QCOMPARE(needed.at(0).at(0).toString(), u"m0"_s);
+        QCOMPARE(needed.at(0).at(1).toString(), u"att-1"_s);
+        QToolButton *stop = stopButton();
+        QVERIFY(stop->isVisible());
+        reader.showAttachment(u"m0"_s, u"att-1"_s, contents);
+        QVERIFY(!stop->isVisible());
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.at(0).fileName(), u"Itinerary.pdf"_s);
+        QFile copy(opened.at(0).toLocalFile());
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), contents);
+        QVERIFY(!(copy.permissions() & QFileDevice::WriteOwner));
+
+        // Saving reuses the download.
+        button->menu()->actions().at(1)->trigger();
+        QCOMPARE(needed.count(), 1);
+        QFile saved(downloads.filePath(u"Itinerary.pdf"_s));
+        QTRY_VERIFY(saved.exists());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), contents);
+
+        // A new conversation downloads again, and stopping it cancels the transfer.
+        reader.setThread(thread);
+        reader.showBody(u"m0"_s, {.text = u"See attached"_s, .html = {}, .attachments = {itinerary}});
+        QToolButton *newButton = attachmentButton();
+        newButton->click();
+        QCOMPARE(needed.count(), 2);
+        QPointer<Gmail::Transfer> transfer = needed.at(1).at(2).value<Gmail::Transfer *>();
+        QToolButton *newStop = stopButton();
+        newStop->click();
+        QVERIFY(!transfer || transfer->isCancelled());
+        QVERIFY(!newStop->isVisible());
+        QVERIFY(newButton->isEnabled());
     }
 
     void remoteImagesWaitForTheUser()
@@ -171,7 +264,7 @@ private Q_SLOTS:
                                     .body = {},
                                     .labelIds = {L::Inbox, L::Unread}});
         }
-        const Mail::Body body{.text = {}, .html = u"<img src='https://img.example/logo.png'>"_s};
+        const Mail::Body body{.text = {}, .html = u"<img src='https://img.example/logo.png'>"_s, .attachments = {}};
         auto reader = std::make_unique<Ui::ReaderView>();
         reader->show();
         reader->setThread(thread);

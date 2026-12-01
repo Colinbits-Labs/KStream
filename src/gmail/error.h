@@ -14,7 +14,8 @@ struct Error {
     enum class Kind {
         /// No usable OAuth client id/secret; a build or developer setup problem.
         Configuration,
-        /// The user closed the browser, denied consent or let sign-in time out.
+        /// The user stopped it: closed the sign-in browser, denied consent,
+        /// let sign-in time out, or cancelled a download.
         Cancelled,
         /// Google rejected the stored credentials; the user must sign in again.
         Auth,

@@ -5,6 +5,7 @@
 
 #include "mail/labels.h"
 
+#include <QMimeDatabase>
 #include <QRandomGenerator>
 
 #include <array>
@@ -26,8 +27,23 @@ struct Template {
     QString body;
     QString category;
     QString userLabel;
-    bool attachment = false;
+    /// The file attached to the thread's first message, if any.
+    QString attachment;
 };
+
+/// Lists @p name as an attachment; the demo has no contents to download.
+QList<Mail::Attachment> attachments(const QString &name, const QString &threadId)
+{
+    if (name.isEmpty()) {
+        return {};
+    }
+    return {{
+        .id = threadId + u"-attachment"_s,
+        .name = name,
+        .mimeType = QMimeDatabase().mimeTypeForFile(name, QMimeDatabase::MatchExtension).name(),
+        .size = 180'000 + static_cast<qint64>(qHash(threadId) % 2'000'000),
+    }};
+}
 
 /// The HTML part of a sender's first message, for senders that style their mail.
 QString styledBody(const QString &address)
@@ -62,97 +78,97 @@ const QList<Template> &templates()
          u"Thursday?\n\nPriya"_s,
          L::CategoryPersonal,
          u"Label_work"_s,
-         true},
+         u"sync-engine-design.pdf"_s},
         {{u"Marcus Feld"_s, u"marcus@example.com"_s},
          u"Lunch on Friday?"_s,
          u"There's a new ramen place two blocks from the office. Friday at noon work for you?\n\nM"_s,
          L::CategoryPersonal,
          {},
-         false},
+         {}},
         {{u"CodeForge"_s, u"notifications@codeforge.example"_s},
          u"[kstream] CI passed on main"_s,
          u"All checks have passed for the latest commit on main.\n\nbuild (arch): success\nlint: success\ntests (asan): success"_s,
          L::CategoryUpdates,
          {},
-         false},
+         {}},
         {{u"Alder Air"_s, u"no-reply@alderair.example"_s},
          u"Your trip to Lisbon: boarding passes"_s,
          u"Your boarding passes are attached. Check-in closes 45 minutes before departure.\n\nFlight AA 2041, seat 14C."_s,
          L::CategoryUpdates,
          u"Label_travel"_s,
-         true},
+         u"Boarding passes.pdf"_s},
         {{u"Northwind Hardware"_s, u"orders@northwind.example"_s},
          u"Receipt for order #48213"_s,
          u"Thanks for your order.\n\n1x USB-C dock         $129.00\n1x 2m cable           $14.00\n\nTotal: $143.00"_s,
          L::CategoryUpdates,
          u"Label_receipts"_s,
-         true},
+         u"Order 20417.pdf"_s},
         {{u"Sam Okafor"_s, u"sam@example.com"_s},
          u"Photos from the weekend"_s,
          u"Finally pulled them off the camera. The lake ones came out great, I'll send the full set tonight."_s,
          L::CategoryPersonal,
          u"Label_family"_s,
-         true},
+         u"Weekend photos.zip"_s},
         {{u"KDE Community"_s, u"announce@kde.example"_s},
          u"Plasma 6.6 released"_s,
          u"Today KDE announces Plasma 6.6, with improvements to the Wayland session, the overview and accessibility."_s,
          L::CategoryForums,
          {},
-         false},
+         {}},
         {{u"Lena Hoffmann"_s, u"lena@example.com"_s},
          u"Re: Quarterly planning doc"_s,
          u"I left comments on the roadmap section. Mostly about sequencing: I'd move offline mode ahead of the composer."_s,
          L::CategoryPersonal,
          u"Label_work"_s,
-         false},
+         {}},
         {{u"Tunewave"_s, u"no-reply@tunewave.example"_s},
          u"Your weekly mixtape is ready"_s,
          u"Thirty songs picked for you, updated every Monday."_s,
          L::CategoryPromotions,
          {},
-         false},
+         {}},
         {{u"Bank of the Hills"_s, u"alerts@hillsbank.example"_s},
          u"Your statement is available"_s,
          u"Your November statement is now available in online banking."_s,
          L::CategoryUpdates,
          u"Label_receipts"_s,
-         false},
+         {}},
         {{u"Dana Whitfield"_s, u"dana@example.com"_s},
          u"Can you review my PR?"_s,
          u"It's the label sidebar refactor. Small, but it touches the model, so another pair of eyes would help."_s,
          L::CategoryPersonal,
          u"Label_work"_s,
-         false},
+         {}},
         {{u"Gatherly"_s, u"info@gatherly.example"_s},
          u"New event: Go & Rust night"_s,
          u"A new event was posted in Systems Programmers. 42 people are going."_s,
          L::CategorySocial,
          {},
-         false},
+         {}},
         {{u"Outdoor Co."_s, u"deals@outdoor.example"_s},
          u"Winter sale: 30% off jackets"_s,
          u"This weekend only. Free shipping on orders over $50."_s,
          L::CategoryPromotions,
          {},
-         false},
+         {}},
         {{u"Mom"_s, u"mom@example.com"_s},
          u"Thanksgiving plans"_s,
          u"Are you bringing the pie again this year? Let me know when you're arriving."_s,
          L::CategoryPersonal,
          u"Label_family"_s,
-         false},
+         {}},
         {{u"Tracklist"_s, u"notifications@tracklist.example"_s},
          u"KS-112 assigned to you: Thread list jumps on sync"_s,
          u"Dana assigned KS-112 to you.\n\nThe selection moves when a sync inserts threads above the current one."_s,
          L::CategoryUpdates,
          u"Label_tickets"_s,
-         false},
+         {}},
         {{u"Prize Desk"_s, u"winner@prize.example"_s},
          u"You have been selected!!!"_s,
          u"Claim your reward today by confirming your details."_s,
          L::CategoryPromotions,
          {},
-         false},
+         {}},
     };
     return list;
 }
@@ -239,9 +255,11 @@ Mailbox generate(int threadCount, const QDateTime &now)
                 .to = {fromMe ? t.from : me},
                 .date = at,
                 .snippet = snippetOf(body),
-                .body = Mail::Body{.text = body, .html = m == 0 ? styledBody(t.from.address) : QString()},
+                .body = Mail::Body{.text = body,
+                                   .html = m == 0 ? styledBody(t.from.address) : QString(),
+                                   .attachments = m == 0 ? attachments(t.attachment, thread.id) : QList<Mail::Attachment>()},
                 .labelIds = std::move(labels),
-                .hasAttachment = t.attachment && m == 0,
+                .hasAttachment = !t.attachment.isEmpty() && m == 0,
             });
         }
         box.threads.append(std::move(thread));

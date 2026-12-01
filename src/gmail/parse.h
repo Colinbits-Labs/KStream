@@ -16,6 +16,11 @@ namespace KStream::Gmail
 /// A Message resource fetched with format=metadata.
 [[nodiscard]] Mail::Message parseMessage(const QJsonObject &message);
 
+/// The readable parts of a Message resource fetched with format=full: the
+/// first plain-text and HTML parts, and the attachments, which Gmail leaves
+/// out of the resource.
+[[nodiscard]] Mail::Body parseBody(const QJsonObject &message);
+
 /// A Thread resource fetched with format=metadata; messages stay in Gmail's
 /// oldest-first order.
 [[nodiscard]] Mail::Thread parseThread(const QJsonObject &thread);

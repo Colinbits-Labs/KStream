@@ -111,6 +111,7 @@ private:
     [[nodiscard]] bool isLoadingCurrentMailbox() const;
     /// Downloads a message's body into the reader.
     QCoro::Task<> loadBody(QString messageId);
+    QCoro::Task<> loadAttachment(QString messageId, QString attachmentId, QPointer<Gmail::Transfer> transfer);
     /// @p quiet keeps it out of the activity footer, for background updates.
     QCoro::Task<> loadCounts(bool quiet = false);
     /// Starts the timer for the next live update, if signed in.

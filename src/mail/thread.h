@@ -25,10 +25,21 @@ struct Contact {
     }
 };
 
-/// What a message says, from its MIME parts. Either part may be empty.
+/// A file attached to a message. Its contents stay on Gmail until the user
+/// opens or saves it.
+struct Attachment {
+    /// Gmail's attachment id, for messages.attachments.get.
+    QString id;
+    QString name;
+    QString mimeType;
+    qint64 size = 0;
+};
+
+/// What a message says, from its MIME parts. Either text part may be empty.
 struct Body {
     QString text;
     QString html;
+    QList<Attachment> attachments;
 };
 
 struct Message {

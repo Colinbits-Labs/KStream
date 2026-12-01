@@ -17,8 +17,8 @@ in commit bodies, and prefer the boring, idiomatic KDE way over clever code.
   KStandardAction, KHamburgerMenu, KCommandBar (automatic via KXmlGuiWindow),
   KConfig, KNotification, KStatusNotifierItem, KI18n (`i18n()` for every UI string).
 - Planned: QCoro (coroutines over QNetworkReply), QtNetworkAuth (Google OAuth),
-  QtKeychain (tokens), KMime + mimetreeparser (MIME,
-  attachments, PGP/S-MIME), KPimTextEdit + KIdentityManagement (composer),
+  QtKeychain (tokens), KMime (address parsing; mimetreeparser for PGP/S-MIME
+  later), KIO (opening and saving attachments), KPimTextEdit + KIdentityManagement (composer),
   QtWebEngine (HTML reader). No Akonadi, ever: messagelib/KMail libraries that
   pull in Akonadi are off limits.
 
@@ -32,7 +32,6 @@ src/gmail/   Account (OAuth sign-in, keyring), REST Client (quota pacing,
 src/ui/      Main window, models, delegates, reader, kstreamui.rc.
 src/sync/    Loading mailboxes and counts on demand; live updates via
              history.list polling.
-src/mime/    (M3) KMime/mimetreeparser glue.
 autotests/   Qt Test, one executable per unit, run by ctest.
 ```
 

@@ -5,6 +5,7 @@
 #include "gmail/client.h"
 #include "gmail/clientcredentials.h"
 
+#include <QSignalSpy>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -50,13 +51,41 @@ private Q_SLOTS:
         QCOMPARE(labels->at(1)[u"name"_s].toString(), u"Bills"_s);
     }
 
-    void rawMessageDecodesTheSource()
+    void messageComesWithItsParts()
     {
         auto c = client();
-        const auto raw = QCoro::waitFor(c.rawMessage(u"18c0ffee0000a001"_s));
-        QVERIFY(raw.has_value());
-        QCOMPARE(*raw, fixture(u"alternative.eml"_s));
-        QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"format"_s), u"raw"_s);
+        const auto message = QCoro::waitFor(c.message(u"18c0ffee0000a001"_s));
+        QVERIFY(message.has_value());
+        QCOMPARE((*message)[u"payload"_s][u"mimeType"_s].toString(), u"multipart/mixed"_s);
+        QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"format"_s), u"full"_s);
+    }
+
+    void attachmentDownloadsWithProgress()
+    {
+        auto c = client();
+        Gmail::Transfer transfer;
+        QSignalSpy progress(&transfer, &Gmail::Transfer::progress);
+        const auto data = QCoro::waitFor(c.attachment(u"m"_s, u"ANGjdJ-itinerary"_s, &transfer));
+        QVERIFY(data.has_value());
+        QCOMPARE(*data, FakeGmail::attachment(u"ANGjdJ-itinerary"_s));
+        QVERIFY(!progress.isEmpty());
+        QCOMPARE(progress.constLast().at(0), progress.constLast().at(1));
+    }
+
+    void cancelledDownloadsStop()
+    {
+        auto c = client();
+        const qsizetype served = m_gmail.attachmentsServed.size();
+        Gmail::Transfer before;
+        before.cancel();
+        const auto early = QCoro::waitFor(c.attachment(u"m"_s, u"a"_s, &before));
+        QCOMPARE(early.error().kind, Gmail::Error::Kind::Cancelled);
+        QCOMPARE(m_gmail.attachmentsServed.size(), served);
+
+        Gmail::Transfer during;
+        connect(&during, &Gmail::Transfer::progress, &during, &Gmail::Transfer::cancel);
+        const auto late = QCoro::waitFor(c.attachment(u"m"_s, u"a"_s, &during));
+        QCOMPARE(late.error().kind, Gmail::Error::Kind::Cancelled);
     }
 
     void threadsFollowsPageTokens()

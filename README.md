@@ -15,10 +15,11 @@ Early development, usable for reading mail. With a Gmail account, KStream:
   threads as you scroll;
 - picks up new mail by polling Gmail and notifies you about new Primary mail;
 - shows conversations, with HTML mail in a sandboxed view: no scripts, nothing fetched from the web, and remote
-  images only when you allow them for a message, a sender or all mail.
+  images only when you allow them for a message, a sender or all mail;
+- lists attachments and downloads one only when you open or save it.
 
 Not there yet: archive, star, label and other actions change only the window, not Gmail (milestone 4); search
-filters the threads already loaded; attachments and inline images; composing. Mail is loaded on demand and nothing is
+filters the threads already loaded; inline images; composing. Mail is loaded on demand and nothing is
 stored on disk. Everything can be tried without an account against a built-in demo mailbox with `--demo`.
 
 1. ~~Three-pane window, menus, shortcuts, demo data~~
@@ -37,7 +38,7 @@ Requires Qt 6.10+, KDE Frameworks 6, CMake 3.28+, Ninja and a C++23 compiler. On
 
 ```sh
 sudo pacman -S cmake ninja extra-cmake-modules qt6-base qt6-networkauth qt6-httpserver qt6-webengine qtkeychain-qt6 qcoro \
-    kxmlgui kconfigwidgets ki18n kcrash kiconthemes kmime knotifications kwindowsystem
+    kxmlgui kconfigwidgets ki18n kcrash kiconthemes kio kmime knotifications kwindowsystem
 cmake --preset dev && cmake --build --preset dev
 ctest --preset dev
 ./build/dev/bin/kstream --demo

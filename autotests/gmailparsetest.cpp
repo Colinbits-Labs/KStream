@@ -5,6 +5,7 @@
 #include "gmailfixtures.h"
 #include "mail/labels.h"
 
+#include <QJsonArray>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -75,6 +76,67 @@ private Q_SLOTS:
             {u"color"_s, QJsonObject{{u"textColor"_s, u"#ffffff"_s}, {u"backgroundColor"_s, u"#16a766"_s}}},
         }});
         QCOMPARE(labels.at(0).color, QColor(u"#16a766"_s));
+    }
+
+    void bodyHasTextHtmlAndAttachments()
+    {
+        const Mail::Body body = Gmail::parseBody(gmailFixture(u"message-full.json"_s));
+        QCOMPARE(body.text, u"Grüße from Lisbon\n"_s);
+        QVERIFY(body.html.contains(u"Grüße from <b>Lisbon</b>"_s));
+        // The HTML shows the map in place by its Content-ID, so it is not
+        // listed. The floor plan has a Content-ID too, as Apple Mail sends
+        // files, but nothing refers to it.
+        QCOMPARE(body.attachments.size(), 2);
+        const Mail::Attachment &itinerary = body.attachments.at(0);
+        QCOMPARE(itinerary.id, u"ANGjdJ-itinerary"_s);
+        QCOMPARE(itinerary.name, u"Itinerary.pdf"_s);
+        QCOMPARE(itinerary.mimeType, u"application/pdf"_s);
+        QCOMPARE(itinerary.size, 48213);
+        QCOMPARE(body.attachments.at(1).name, u"Floor plan.pdf"_s);
+    }
+
+    void unnamedFilesAreAttachments()
+    {
+        const QJsonObject message{{u"payload"_s,
+                                   QJsonObject{
+                                       {u"mimeType"_s, u"application/octet-stream"_s},
+                                       {u"filename"_s, QString()},
+                                       {u"headers"_s, QJsonArray()},
+                                       {u"body"_s, QJsonObject{{u"attachmentId"_s, u"ANGjdJ-blob"_s}, {u"size"_s, 10}}},
+                                   }}};
+        const Mail::Body body = Gmail::parseBody(message);
+        QCOMPARE(body.attachments.size(), 1);
+        QCOMPARE(body.attachments.at(0).id, u"ANGjdJ-blob"_s);
+        QVERIFY(body.text.isEmpty());
+    }
+
+    void bodyTextFollowsItsCharset_data()
+    {
+        QTest::addColumn<QString>("contentType");
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::addColumn<QString>("text");
+        QTest::newRow("latin-1") << u"text/plain; charset=ISO-8859-1"_s << QByteArray("Caf\xe9") << u"Café"_s;
+        QTest::newRow("undeclared") << QString() << QByteArray("Caf\xc3\xa9") << u"Café"_s;
+        QTest::newRow("unknown charset") << u"text/plain; charset=x-made-up"_s << QByteArray("Caf\xc3\xa9") << u"Café"_s;
+    }
+
+    void bodyTextFollowsItsCharset()
+    {
+        QFETCH(QString, contentType);
+        QFETCH(QByteArray, bytes);
+        QFETCH(QString, text);
+        QJsonArray headers;
+        if (!contentType.isEmpty()) {
+            headers.append(QJsonObject{{u"name"_s, u"Content-Type"_s}, {u"value"_s, contentType}});
+        }
+        const QJsonObject message{{u"payload"_s,
+                                   QJsonObject{
+                                       {u"mimeType"_s, contentType.isEmpty() ? QString() : u"text/plain"_s},
+                                       {u"filename"_s, QString()},
+                                       {u"headers"_s, headers},
+                                       {u"body"_s, QJsonObject{{u"data"_s, QString::fromLatin1(bytes.toBase64(QByteArray::Base64UrlEncoding))}}},
+                                   }}};
+        QCOMPARE(Gmail::parseBody(message).text, text);
     }
 };
 

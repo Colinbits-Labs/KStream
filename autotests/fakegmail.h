@@ -23,6 +23,16 @@
 class FakeGmail : public QObject
 {
 public:
+    /// The contents served for attachment @p id: a megabyte, so downloads
+    /// report progress.
+    [[nodiscard]] static QByteArray attachment(const QString &id)
+    {
+        constexpr qsizetype Megabyte = qsizetype{1024} * 1024;
+        return id.toUtf8().repeated(Megabyte / id.size());
+    }
+
+    /// Attachment ids downloaded, in order.
+    QStringList attachmentsServed;
     /// Query strings received by the list, get and history routes, in order.
     QList<QUrlQuery> queries;
     /// Ids requested through threads.get, in order.
@@ -86,11 +96,18 @@ public:
             thread.insert(u"id"_s, id);
             return {thread};
         });
-        // Every id gets alternative.eml, the way format=raw wraps it.
+        // Every id gets message-full.json.
         m_server.route(u"/gmail/v1/users/me/messages/<arg>"_s, [this](const QString &id, const QHttpServerRequest &request) -> QHttpServerResponse {
             queries.append(request.query());
-            const QByteArray raw = fixture(u"alternative.eml"_s).toBase64(QByteArray::Base64UrlEncoding);
-            return {QJsonObject{{u"id"_s, id}, {u"raw"_s, QString::fromLatin1(raw)}}};
+            QJsonObject message = gmailFixture(u"message-full.json"_s);
+            message.insert(u"id"_s, id);
+            return {message};
+        });
+        m_server.route(u"/gmail/v1/users/me/messages/<arg>/attachments/<arg>"_s, [this](const QString &, const QString &id) -> QHttpServerResponse {
+            attachmentsServed.append(id);
+            const QByteArray data = attachment(id);
+            return {QJsonObject{{u"size"_s, data.size()},
+                                {u"data"_s, QString::fromLatin1(data.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals))}}};
         });
         // startHistoryId=1 has expired; "paged" continues on a second page,
         // where a message arrives in the "deleted" thread.
