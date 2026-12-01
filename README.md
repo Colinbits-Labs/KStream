@@ -8,22 +8,35 @@ theme, icons, global menu and shortcuts like any other KDE app. The interface is
 
 ## Status
 
-Early development. Google sign-in works (your labels appear), but mail is not downloaded yet. The window, menus,
-toolbar, Gmail keyboard shortcuts and label actions can be tried against a built-in demo mailbox with `--demo`.
+Early development, usable for reading mail. With a Gmail account, KStream:
+
+- signs in with Google and keeps the token in your keyring;
+- lists the Inbox, system mailboxes, categories and your labels (nested and coloured, as in Gmail), loading more
+  threads as you scroll;
+- picks up new mail by polling Gmail and notifies you about new Primary mail;
+- shows conversations, with HTML mail in a sandboxed view: no scripts, nothing fetched from the web, and remote
+  images only when you allow them for a message, a sender or all mail.
+
+Not there yet: archive, star, label and other actions change only the window, not Gmail (milestone 4); search
+filters the threads already loaded; attachments and inline images; composing. Mail is loaded on demand and nothing is
+stored on disk. Everything can be tried without an account against a built-in demo mailbox with `--demo`.
 
 1. ~~Three-pane window, menus, shortcuts, demo data~~
-2. ~~Google sign-in~~, incremental sync, offline cache
-3. Sandboxed HTML reader, attachments
+2. ~~Google sign-in, mailboxes, paging, live updates, notifications~~
+3. Sandboxed HTML reader (in progress), attachments
 4. Archive, label, star, snooze and undo against the API
 5. Compose, reply, forward, drafts
 6. Packaging
+7. Offline mode: local cache and sync
+
+The [project board](https://github.com/users/cwood/projects/3) has the details.
 
 ## Building
 
 Requires Qt 6.10+, KDE Frameworks 6, CMake 3.28+, Ninja and a C++23 compiler. On Arch Linux:
 
 ```sh
-sudo pacman -S cmake ninja extra-cmake-modules qt6-base qt6-networkauth qt6-httpserver qtkeychain-qt6 qcoro \
+sudo pacman -S cmake ninja extra-cmake-modules qt6-base qt6-networkauth qt6-httpserver qt6-webengine qtkeychain-qt6 qcoro \
     kxmlgui kconfigwidgets ki18n kcrash kiconthemes kmime knotifications kwindowsystem
 cmake --preset dev && cmake --build --preset dev
 ctest --preset dev

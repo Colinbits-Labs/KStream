@@ -104,6 +104,8 @@ milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
   in Backlog. Mention every issue you filed in your end-of-task summary.
 - Small fixes that are required for the current story's acceptance criteria
   are part of the story, not backlog items.
+- When a story changes what works for a user, update the Status section of
+  README.md in the same commit.
 - Moving a card: `gh project item-list 3 --owner cwood --format json` gives
   item ids; `gh project item-edit` with the Status field id and option id
   (`gh project field-list 3 --owner cwood --format json`) sets the column.

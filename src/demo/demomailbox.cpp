@@ -29,6 +29,28 @@ struct Template {
     bool attachment = false;
 };
 
+/// The HTML part of a sender's first message, for senders that style their mail.
+QString styledBody(const QString &address)
+{
+    if (address != "no-reply@tunewave.example"_L1) {
+        return {};
+    }
+    return u"<div style='background:#f3f0ff;padding:24px;font-family:sans-serif'>"
+           u"<div style='max-width:520px;margin:auto;background:#ffffff;border-radius:12px;overflow:hidden'>"
+           u"<div style='background:linear-gradient(135deg,#6d4aff,#c04aff);color:#ffffff;padding:28px'>"
+           u"<div style='font-size:13px;letter-spacing:2px'>TUNEWAVE</div>"
+           u"<div style='font-size:26px;font-weight:bold;margin-top:6px'>Your weekly mixtape</div>"
+           u"<div style='opacity:.85;margin-top:4px'>Thirty songs picked for you, updated every Monday.</div></div>"
+           u"<table style='width:100%;border-collapse:collapse;color:#2a2440;font-size:14px'>"
+           u"<tr><td style='padding:12px 28px;border-bottom:1px solid #eee'>1. Paper Lanterns</td><td style='color:#8a83a3'>The Quiet Hours</td></tr>"
+           u"<tr><td style='padding:12px 28px;border-bottom:1px solid #eee'>2. Low Tide Radio</td><td style='color:#8a83a3'>Marigold Sea</td></tr>"
+           u"<tr><td style='padding:12px 28px;border-bottom:1px solid #eee'>3. Glasshouse</td><td style='color:#8a83a3'>Nora Vey</td></tr>"
+           u"<tr><td style='padding:12px 28px'>4. Northbound</td><td style='color:#8a83a3'>Sundial Club</td></tr></table>"
+           u"<div style='padding:20px 28px 28px'><a href='https://tunewave.example/mixtape' "
+           u"style='background:#6d4aff;color:#ffffff;padding:10px 20px;border-radius:20px;text-decoration:none'>Listen now</a></div>"
+           u"</div></div>"_s;
+}
+
 // Function-local so the QStrings are built on first use, not at static init.
 const QList<Template> &templates()
 {
@@ -217,7 +239,7 @@ Mailbox generate(int threadCount, const QDateTime &now)
                 .to = {fromMe ? t.from : me},
                 .date = at,
                 .snippet = snippetOf(body),
-                .body = Mail::Body{.text = body, .html = {}},
+                .body = Mail::Body{.text = body, .html = m == 0 ? styledBody(t.from.address) : QString()},
                 .labelIds = std::move(labels),
                 .hasAttachment = t.attachment && m == 0,
             });
