@@ -40,7 +40,7 @@ jobs:
         run: >
           pacman -Syu --noconfirm --needed
           git gcc ccache cmake ninja extra-cmake-modules
-          qt6-base qt6-networkauth qt6-httpserver qtkeychain-qt6 qcoro
+          qt6-base qt6-networkauth qt6-httpserver qt6-webengine qtkeychain-qt6 qcoro
           kxmlgui kconfigwidgets ki18n kcrash kiconthemes kmime knotifications kwindowsystem
           ${{ matrix.packages }}
 
@@ -72,6 +72,10 @@ jobs:
 
       - name: Test
         if: matrix.test
+        # The container runs as root, where Chromium refuses to start its
+        # sandbox. Only the test run turns it off; the app keeps it.
+        env:
+          QTWEBENGINE_DISABLE_SANDBOX: 1
         run: ctest --preset ${{ matrix.preset }}
 
       - name: Check formatting

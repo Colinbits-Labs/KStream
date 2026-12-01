@@ -1,0 +1,317 @@
+// SPDX-FileCopyrightText: 2026 Colin Wood
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "mailview.h"
+
+#include <QAbstractScrollArea>
+#include <QBuffer>
+#include <QContextMenuEvent>
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QHash>
+#include <QMenu>
+#include <QRegularExpression>
+#include <QWebEngineContextMenuRequest>
+#include <QWebEnginePage>
+#include <QWebEngineProfile>
+#include <QWebEngineScript>
+#include <QWebEngineSettings>
+#include <QWebEngineUrlRequestInterceptor>
+#include <QWebEngineUrlRequestJob>
+#include <QWebEngineUrlScheme>
+#include <QWebEngineUrlSchemeHandler>
+
+#include <cmath>
+
+using namespace Qt::StringLiterals;
+
+namespace KStream::Ui
+{
+namespace
+{
+
+constexpr QByteArrayView Scheme = "kstream-mail";
+
+/// Mail may style itself and embed data: images; everything else, including
+/// any request leaving the machine, is refused. Remote images (#18) and
+/// inline cid: images (#19) will be served on our own scheme.
+constexpr QByteArrayView ContentSecurityPolicy =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src kstream-mail: data:; font-src data:; "
+    "form-action 'none'; base-uri 'none'";
+/// frame-ancestors only works as a header; in a <meta> Chromium ignores it.
+constexpr QByteArrayView FrameAncestors = "; frame-ancestors 'none'";
+
+/// Serves each MailView's document from memory, by path.
+class SchemeHandler : public QWebEngineUrlSchemeHandler
+{
+public:
+    using QWebEngineUrlSchemeHandler::QWebEngineUrlSchemeHandler;
+
+    QHash<QString, QByteArray> documents;
+
+    void requestStarted(QWebEngineUrlRequestJob *job) override
+    {
+        const auto document = documents.constFind(job->requestUrl().path());
+        if (document == documents.constEnd()) {
+            job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+            return;
+        }
+        job->setAdditionalResponseHeaders({{"Content-Security-Policy", ContentSecurityPolicy.toByteArray() + FrameAncestors.toByteArray()}});
+        auto *buffer = new QBuffer(job);
+        buffer->setData(*document);
+        buffer->open(QIODevice::ReadOnly);
+        job->reply("text/html", buffer);
+    }
+};
+
+/// A second wall behind the policy: nothing outside our scheme is fetched,
+/// whatever the HTML manages to ask for.
+class RequestInterceptor : public QWebEngineUrlRequestInterceptor
+{
+public:
+    using QWebEngineUrlRequestInterceptor::QWebEngineUrlRequestInterceptor;
+
+    void interceptRequest(QWebEngineUrlRequestInfo &info) override
+    {
+        const QString scheme = info.requestUrl().scheme();
+        info.block(scheme != QLatin1StringView(Scheme) && scheme != "data"_L1);
+    }
+};
+
+struct Sandbox {
+    QWebEngineProfile *profile;
+    SchemeHandler *handler;
+};
+
+/// One off-the-record profile for every message: nothing reaches the disk,
+/// and no message can see another's state.
+Sandbox &sandbox()
+{
+    static Sandbox instance = [] {
+        auto *profile = new QWebEngineProfile(QCoreApplication::instance());
+        QWebEngineSettings *settings = profile->settings();
+        settings->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
+        settings->setAttribute(QWebEngineSettings::LocalStorageEnabled, false);
+        settings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
+        settings->setAttribute(QWebEngineSettings::PluginsEnabled, false);
+        settings->setAttribute(QWebEngineSettings::PdfViewerEnabled, false);
+        settings->setAttribute(QWebEngineSettings::WebGLEnabled, false);
+        settings->setAttribute(QWebEngineSettings::ScreenCaptureEnabled, false);
+        settings->setAttribute(QWebEngineSettings::AutoLoadIconsForPage, false);
+        settings->setAttribute(QWebEngineSettings::TouchIconsEnabled, false);
+        settings->setAttribute(QWebEngineSettings::NavigateOnDropEnabled, false);
+        settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
+        settings->setAttribute(QWebEngineSettings::ShowScrollBars, false);
+        profile->setUrlRequestInterceptor(new RequestInterceptor(profile));
+        auto *handler = new SchemeHandler(profile);
+        profile->installUrlSchemeHandler(Scheme.toByteArray(), handler);
+        return Sandbox{.profile = profile, .handler = handler};
+    }();
+    return instance;
+}
+
+void openExternally(const QUrl &url)
+{
+    static const QStringList schemes{u"http"_s, u"https"_s, u"mailto"_s};
+    if (schemes.contains(url.scheme())) {
+        QDesktopServices::openUrl(url);
+    }
+}
+
+/// Stands in for the window a target=_blank or middle-clicked link asks for,
+/// and hands its address to the browser instead.
+class LinkCatcher : public QWebEnginePage
+{
+public:
+    explicit LinkCatcher(QObject *parent)
+        : QWebEnginePage(sandbox().profile, parent)
+    {
+    }
+
+protected:
+    bool acceptNavigationRequest(const QUrl &url, NavigationType, bool) override
+    {
+        openExternally(url);
+        deleteLater();
+        return false;
+    }
+};
+
+class MailPage : public QWebEnginePage
+{
+public:
+    explicit MailPage(QObject *parent)
+        : QWebEnginePage(sandbox().profile, parent)
+    {
+    }
+
+    /// The only address this page may show.
+    QUrl document;
+
+protected:
+    bool acceptNavigationRequest(const QUrl &url, NavigationType type, bool isMainFrame) override
+    {
+        if (type == NavigationTypeLinkClicked) {
+            openExternally(url);
+            return false;
+        }
+        // Refuses meta refreshes, frames and anything else the mail starts.
+        return isMainFrame && url == document;
+    }
+
+    QWebEnginePage *createWindow(WebWindowType) override
+    {
+        return new LinkCatcher(this);
+    }
+
+    void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel, const QString &, int, const QString &) override
+    {
+        // Scripts are off, so the console only reports the policy refusing
+        // remote content, which is intended and would flood the log.
+    }
+};
+
+/// The mail with our defaults in front: the mail's own <html> and <head>
+/// merge into these, and its styles override them.
+QByteArray document(const QString &html, bool followTheme, const QFont &font, const QPalette &palette)
+{
+    QString css = u"html{font-family:\"%1\";font-size:%2pt;}body{margin:0;}"_s.arg(font.family()).arg(font.pointSizeF());
+    if (followTheme) {
+        css += u"html{color:%1;background:%2;}a{color:%3;}"_s.arg(palette.color(QPalette::Text).name(),
+                                                                  palette.color(QPalette::Base).name(),
+                                                                  palette.color(QPalette::Link).name());
+    }
+    const QString head = u"<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"%1\"><style>%2</style>"_s.arg(
+        QString::fromLatin1(ContentSecurityPolicy),
+        css);
+    return (head + html).toUtf8();
+}
+
+}
+
+bool hasOwnColours(const QString &html)
+{
+    // Covers style properties (color:, background-color:, background:) and
+    // the old attributes (color=, bgcolor=, background=).
+    static const QRegularExpression colours(uR"((?:bg)?color\s*[=:]|background(?:-image)?\s*[=:])"_s, QRegularExpression::CaseInsensitiveOption);
+    return colours.match(html).hasMatch();
+}
+
+void MailView::registerScheme()
+{
+    QWebEngineUrlScheme scheme(Scheme.toByteArray());
+    scheme.setSyntax(QWebEngineUrlScheme::Syntax::Path);
+    // Local: web content elsewhere cannot load it. NoAccessAllowed: each
+    // message gets an opaque origin of its own.
+    scheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::LocalScheme | QWebEngineUrlScheme::NoAccessAllowed);
+    QWebEngineUrlScheme::registerScheme(scheme);
+}
+
+MailView::MailView(QWidget *parent)
+    : QWebEngineView(parent)
+{
+    setPage(new MailPage(this));
+    m_webCanvas = page()->backgroundColor();
+    // Until fitHeightToContent() runs: no blank strip, no jump in height,
+    // and no frame in Chromium's default white on a dark theme.
+    page()->setBackgroundColor(palette().color(QPalette::Base));
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setFixedHeight(0);
+    connect(page(), &QWebEnginePage::loadFinished, this, [this] {
+        m_loaded = true;
+        fitHeightToContent();
+    });
+    connect(page(), &QWebEnginePage::contentsSizeChanged, this, &MailView::fitHeightToContent);
+}
+
+MailView::~MailView()
+{
+    sandbox().handler->documents.remove(m_path);
+}
+
+void MailView::setMessage(const QString &messageId, const QString &html)
+{
+    static quint64 serial = 0;
+    sandbox().handler->documents.remove(m_path);
+    // Unique per load, so a view never shows an older document from the cache.
+    m_path = u"/%1/%2"_s.arg(++serial).arg(messageId);
+    const bool followTheme = !hasOwnColours(html);
+    sandbox().handler->documents.insert(m_path, document(html, followTheme, font(), palette()));
+    // Mail with colours of its own keeps the web's default canvas, which is
+    // what its sender designed against.
+    page()->setBackgroundColor(followTheme ? palette().color(QPalette::Base) : m_webCanvas);
+    m_loaded = false;
+    m_rendered = false;
+    QUrl url;
+    url.setScheme(QString::fromLatin1(Scheme));
+    url.setPath(m_path);
+    static_cast<MailPage *>(page())->document = url;
+    load(url);
+}
+
+bool MailView::eventFilter(QObject *watched, QEvent *event)
+{
+    // The view never scrolls itself, so wheel events go to the conversation.
+    // Chromium would otherwise swallow them while the pointer is over mail.
+    if (event->type() == QEvent::Wheel) {
+        for (QWidget *ancestor = parentWidget(); ancestor; ancestor = ancestor->parentWidget()) {
+            if (auto *area = qobject_cast<QAbstractScrollArea *>(ancestor)) {
+                QCoreApplication::sendEvent(area->viewport(), event);
+                return true;
+            }
+        }
+    }
+    return QWebEngineView::eventFilter(watched, event);
+}
+
+void MailView::childEvent(QChildEvent *event)
+{
+    // Chromium's input arrives through a child widget created on first load.
+    if (event->added() && event->child()->isWidgetType()) {
+        event->child()->installEventFilter(this);
+    }
+    QWebEngineView::childEvent(event);
+}
+
+void MailView::contextMenuEvent(QContextMenuEvent *event)
+{
+    // The default menu also offers navigation, saving and the developer tools.
+    QMenu menu(this);
+    if (lastContextMenuRequest()->linkUrl().isValid()) {
+        menu.addAction(pageAction(QWebEnginePage::CopyLinkToClipboard));
+    }
+    menu.addAction(pageAction(QWebEnginePage::Copy));
+    menu.addAction(pageAction(QWebEnginePage::SelectAll));
+    menu.exec(event->globalPos());
+}
+
+void MailView::resizeEvent(QResizeEvent *event)
+{
+    QWebEngineView::resizeEvent(event);
+    fitHeightToContent();
+}
+
+void MailView::fitHeightToContent()
+{
+    // Before then the page is still the previous document, or about:blank.
+    if (!m_loaded) {
+        return;
+    }
+    // The root element's own box, not contentsSize, which never drops below
+    // the view's current height and so could only ever grow. Scripts are off
+    // for the mail, but the application's isolated world still runs.
+    page()->runJavaScript(u"Math.ceil(document.documentElement.getBoundingClientRect().height)"_s,
+                          QWebEngineScript::ApplicationWorld,
+                          [this](const QVariant &height) {
+                              if (height.toInt() <= 0) {
+                                  return;
+                              }
+                              setFixedHeight(height.toInt());
+                              if (!m_rendered) {
+                                  m_rendered = true;
+                                  Q_EMIT rendered();
+                              }
+                          });
+}
+
+}
