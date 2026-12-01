@@ -63,6 +63,18 @@ private Q_SLOTS:
         QCOMPARE(labels.size(), 2);
         QCOMPARE(labels.at(0).name, u"Bills"_s);
         QCOMPARE(labels.at(1).id, u"Label_2"_s);
+        QVERIFY(!labels.at(0).color.isValid());
+    }
+
+    void userLabelsCarryTheirBackgroundColour()
+    {
+        const QList<Mail::Label> labels = Gmail::parseUserLabels({QJsonObject{
+            {u"id"_s, u"Label_1"_s},
+            {u"name"_s, u"Bills"_s},
+            {u"type"_s, u"user"_s},
+            {u"color"_s, QJsonObject{{u"textColor"_s, u"#ffffff"_s}, {u"backgroundColor"_s, u"#16a766"_s}}},
+        }});
+        QCOMPARE(labels.at(0).color, QColor(u"#16a766"_s));
     }
 };
 

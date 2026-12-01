@@ -69,6 +69,9 @@ protected:
 
 private:
     QStandardItem *addMailbox(QStandardItem *parent, const QString &title, const QString &icon, const QStringList &labels);
+    /// Adds @p labels under @p header as a tree nested by their "/"-separated
+    /// names, siblings in the order given.
+    void addLabels(QStandardItem *header, const QList<Mail::Label> &labels);
     void refreshCounts();
     /// Calls @p visit for every mailbox item, skipping section headers.
     void forEachMailbox(const std::function<void(QStandardItem *)> &visit) const;

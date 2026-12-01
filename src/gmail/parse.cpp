@@ -91,7 +91,11 @@ QList<Mail::Label> parseUserLabels(const QList<QJsonObject> &labels)
     QList<Mail::Label> result;
     for (const auto &label : labels) {
         if (label["type"_L1].toString() == "user"_L1) {
-            result.append({.id = label["id"_L1].toString(), .name = label["name"_L1].toString()});
+            result.append({
+                .id = label["id"_L1].toString(),
+                .name = label["name"_L1].toString(),
+                .color = QColor::fromString(label["color"_L1]["backgroundColor"_L1].toString()),
+            });
         }
     }
     std::ranges::sort(result, [](const Mail::Label &a, const Mail::Label &b) {

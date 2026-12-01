@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QColor>
 #include <QDateTime>
 #include <QList>
 #include <QSet>
@@ -41,7 +42,10 @@ struct Message {
 /// A user-created Gmail label. System labels are the ids in labels.h.
 struct Label {
     QString id;
+    /// The full name; a "/" nests the label under the one named before it.
     QString name;
+    /// The background colour picked in Gmail; invalid when none was picked.
+    QColor color;
 };
 
 /// Labels added to and removed from one message, as history.list reports them.

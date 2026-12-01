@@ -15,6 +15,8 @@
 #include <KStandardAction>
 #include <KXMLGUIFactory>
 
+#include <QIcon>
+#include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSignalSpy>
@@ -93,7 +95,7 @@ private Q_SLOTS:
         Ui::ThreadListModel model;
         model.setThreads({unread});
         Ui::Sidebar sidebar(&model);
-        sidebar.setAccount(u"me@example.com"_s, {{u"Label_1"_s, u"Bills"_s}});
+        sidebar.setAccount(u"me@example.com"_s, {{.id = u"Label_1"_s, .name = u"Bills"_s, .color = {}}});
         const QModelIndex inbox = sidebar.model()->index(0, 0, sidebar.model()->index(0, 0));
         QCOMPARE(inbox.data(Qt::DisplayRole).toString(), u"Inbox"_s);
         QCOMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 1);
@@ -120,6 +122,48 @@ private Q_SLOTS:
         }
         QCOMPARE(queried, (QStringList{L::CategorySocial, L::CategoryUpdates, L::CategoryForums, L::CategoryPromotions}));
         QCOMPARE(sidebar.model()->rowCount(sidebar.model()->index(0, 0, sidebar.model()->index(0, 0))), 0);
+    }
+
+    void labelsNestByNameWithTheirColours()
+    {
+        Ui::ThreadListModel model;
+        Ui::Sidebar sidebar(&model);
+        const QColor green(u"#16a766"_s);
+        sidebar.setAccount(u"me@example.com"_s,
+                           {
+                               {.id = u"Label_3"_s, .name = u"Trips/Lisbon"_s, .color = {}},
+                               {.id = u"Label_1"_s, .name = u"Work"_s, .color = green},
+                               {.id = u"Label_2"_s, .name = u"Work/Tickets"_s, .color = {}},
+                           });
+        const QAbstractItemModel *tree = sidebar.model();
+        const QModelIndex labels = tree->index(2, 0);
+        QCOMPARE(labels.data(Qt::DisplayRole).toString(), u"Labels"_s);
+        QCOMPARE(tree->rowCount(labels), 2);
+
+        const QModelIndex trips = tree->index(0, 0, labels);
+        QCOMPARE(trips.data(Qt::DisplayRole).toString(), u"Trips"_s);
+        QVERIFY(!trips.flags().testFlag(Qt::ItemIsSelectable));
+        const QModelIndex lisbon = tree->index(0, 0, trips);
+        QCOMPARE(lisbon.data(Qt::DisplayRole).toString(), u"Lisbon"_s);
+        QCOMPARE(lisbon.data(Ui::Sidebar::QueryRole).toStringList(), QStringList{u"Label_3"_s});
+
+        const QModelIndex work = tree->index(1, 0, labels);
+        QCOMPARE(work.data(Ui::Sidebar::QueryRole).toStringList(), QStringList{u"Label_1"_s});
+        const QImage icon = work.data(Qt::DecorationRole).value<QIcon>().pixmap(sidebar.iconSize()).toImage();
+        QCOMPARE(icon.pixelColor(icon.rect().center()), green);
+        const QModelIndex tickets = tree->index(0, 0, work);
+        QCOMPARE(tickets.data(Qt::DisplayRole).toString(), u"Tickets"_s);
+
+        QVERIFY(sidebar.countedLabelIds().contains(u"Label_2"_s));
+        sidebar.setLabelCounts({{u"Label_2"_s, {.threadsTotal = 9, .threadsUnread = 4}}});
+        QCOMPARE(tickets.data(Ui::Sidebar::CountRole).toInt(), 4);
+
+        QSignalSpy selected(&sidebar, &Ui::Sidebar::mailboxSelected);
+        sidebar.setCurrentIndex(trips);
+        QCOMPARE(selected.count(), 0);
+        sidebar.setCurrentIndex(lisbon);
+        QCOMPARE(selected.count(), 1);
+        QCOMPARE(selected.at(0).at(1).toString(), u"Lisbon"_s);
     }
 
     void refreshIsInViewMenuButDisabledInDemo()

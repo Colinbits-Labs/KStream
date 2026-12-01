@@ -123,7 +123,7 @@ const QList<Template> &templates()
          u"KS-112 assigned to you: Thread list jumps on sync"_s,
          u"Dana assigned KS-112 to you.\n\nThe selection moves when a sync inserts threads above the current one."_s,
          L::CategoryUpdates,
-         u"Label_work"_s,
+         u"Label_tickets"_s,
          false},
         {{u"Prize Desk"_s, u"winner@prize.example"_s},
          u"You have been selected!!!"_s,
@@ -163,10 +163,12 @@ Mailbox generate(int threadCount, const QDateTime &now)
     Mailbox box;
     box.account = me.address;
     box.labels = {
-        {u"Label_work"_s, u"Work"_s},
-        {u"Label_receipts"_s, u"Receipts"_s},
-        {u"Label_travel"_s, u"Travel"_s},
-        {u"Label_family"_s, u"Family"_s},
+        {.id = u"Label_family"_s, .name = u"Family"_s, .color = QColor(u"#a479e2"_s)},
+        {.id = u"Label_receipts"_s, .name = u"Receipts"_s, .color = {}},
+        // "Trips" is not a label itself, so it shows only as a folder.
+        {.id = u"Label_travel"_s, .name = u"Trips/Lisbon"_s, .color = QColor(u"#ffad47"_s)},
+        {.id = u"Label_work"_s, .name = u"Work"_s, .color = QColor(u"#4a86e8"_s)},
+        {.id = u"Label_tickets"_s, .name = u"Work/Tickets"_s, .color = QColor(u"#16a766"_s)},
     };
 
     QDateTime when = now;
