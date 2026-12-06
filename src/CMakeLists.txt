@@ -75,4 +75,13 @@ target_link_libraries(kstream PRIVATE
 
 install(TARGETS kstream ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES kstream.notifyrc DESTINATION ${KDE_INSTALL_KNOTIFYRCDIR})
-install(PROGRAMS io.github.colinbits_labs.kstream.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+# Exec= holds the full path: launchers run it with the desktop session's PATH,
+# which usually lacks home-directory prefixes such as ~/.local/bin. It is
+# generated at install time because `cmake --install --prefix` only sets the
+# prefix then; CMAKE_INSTALL_PREFIX is escaped so the install script reads it.
+set(desktop_file ${CMAKE_CURRENT_BINARY_DIR}/io.github.colinbits_labs.kstream.desktop)
+install(CODE "
+    set(KSTREAM_EXECUTABLE \"\${CMAKE_INSTALL_PREFIX}/${KDE_INSTALL_BINDIR}/kstream\")
+    configure_file(\"${CMAKE_CURRENT_SOURCE_DIR}/io.github.colinbits_labs.kstream.desktop.in\" \"${desktop_file}\" @ONLY)
+")
+install(PROGRAMS ${desktop_file} DESTINATION ${KDE_INSTALL_APPDIR})
