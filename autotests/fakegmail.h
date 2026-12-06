@@ -45,6 +45,9 @@ public:
     int failuresLeft = 0;
     /// Sent as Retry-After with flaky failures when not empty.
     QByteArray retryAfter;
+    /// How many more threads.list requests for a later page fail. A 400 is
+    /// never retried, so each failure is one request.
+    int pageFailuresLeft = 0;
 
     explicit FakeGmail(QObject *parent = nullptr)
         : QObject(parent)
@@ -82,7 +85,12 @@ public:
         });
         m_server.route(u"/gmail/v1/users/me/threads"_s, [this](const QHttpServerRequest &request) -> QHttpServerResponse {
             queries.append(request.query());
-            const bool secondPage = request.query().queryItemValue(u"pageToken"_s) == u"page-2"_s;
+            const QString pageToken = request.query().queryItemValue(u"pageToken"_s);
+            if (!pageToken.isEmpty() && pageFailuresLeft > 0) {
+                --pageFailuresLeft;
+                return {errorBody(u"Invalid pageToken"_s), Status::BadRequest};
+            }
+            const bool secondPage = pageToken == u"page-2"_s;
             return {gmailFixture(secondPage ? u"threads-page2.json"_s : u"threads-page1.json"_s)};
         });
         // Every id gets the fixture thread under its own id, except "deleted".
@@ -195,6 +203,7 @@ public:
         sleeps.clear();
         failuresLeft = 0;
         retryAfter.clear();
+        pageFailuresLeft = 0;
     }
 
 private:

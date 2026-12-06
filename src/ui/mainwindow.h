@@ -55,6 +55,9 @@ public:
     void start();
     void showMailbox(const QString &account, const QList<Mail::Label> &labels, QList<Mail::Thread> threads);
     void showWelcome(const QString &error = {});
+    /// Shows the mailbox of the account that just signed in as @p profile:
+    /// labels, the Inbox and counts, then live updates.
+    QCoro::Task<> openAccount(Gmail::Profile profile);
 
     [[nodiscard]] ThreadListView *threadList() const;
     [[nodiscard]] ReaderView *reader() const;
@@ -94,7 +97,6 @@ private:
     void moveCurrent(int delta);
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
-    QCoro::Task<> openAccount(Gmail::Profile profile);
     enum class Load {
         /// The newest page, skipping threads that are already loaded.
         Newest,

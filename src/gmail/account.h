@@ -31,6 +31,10 @@ class Account : public QObject
 
 public:
     explicit Account(QObject *parent = nullptr);
+    /// An account already signed in as @p email that calls Gmail through
+    /// @p client, for tests against a fake Gmail. Nothing is saved, and
+    /// restore() and signOut() still use the system keyring.
+    Account(QString email, Client client, QObject *parent = nullptr);
     ~Account() override;
 
     /// True when an earlier sign-in was saved; restore() can still fail.
