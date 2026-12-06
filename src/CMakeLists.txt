@@ -69,6 +69,7 @@ add_executable(kstream main.cpp)
 target_link_libraries(kstream PRIVATE
     kstreamcore
     KF6::Crash
+    KF6::DBusAddons
     KF6::IconThemes
 )
 

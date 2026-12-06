@@ -38,7 +38,7 @@ Requires Qt 6.10+, KDE Frameworks 6, CMake 3.28+, Ninja and a C++23 compiler. On
 
 ```sh
 sudo pacman -S cmake ninja extra-cmake-modules qt6-base qt6-networkauth qt6-httpserver qt6-webengine qtkeychain-qt6 qcoro \
-    kxmlgui kconfigwidgets ki18n kcrash kiconthemes kio kmime knotifications kwindowsystem
+    kxmlgui kconfigwidgets ki18n kcrash kdbusaddons kiconthemes kio kmime knotifications kwindowsystem
 cmake --preset dev && cmake --build --preset dev
 ctest --preset dev
 ./build/dev/bin/kstream --demo

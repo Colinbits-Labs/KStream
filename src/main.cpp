@@ -9,9 +9,11 @@
 
 #include <KAboutData>
 #include <KCrash>
+#include <KDBusService>
 #include <KIconTheme>
 #include <KLocalizedString>
 #include <KStyleManager>
+#include <KWindowSystem>
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -34,6 +36,10 @@ int main(int argc, char *argv[])
                      i18nc("@info application description", "A native KDE client for Gmail"),
                      KAboutLicense::GPL_V3,
                      i18nc("@info copyright", "© 2026 Colin Wood"));
+    // KDBusService names the app's bus service after the reversed organization
+    // domain; this makes it match the desktop file name, as D-Bus activation
+    // requires, instead of the default org.kde.kstream.
+    about.setOrganizationDomain("colinbits_labs.github.io");
     about.setDesktopFileName(u"io.github.colinbits_labs.kstream"_s);
     about.setLicense(KAboutLicense::GPL_V3, KAboutLicense::OrLaterVersions);
     about.setHomepage(u"https://github.com/Colinbits-Labs/KStream"_s);
@@ -57,6 +63,14 @@ int main(int argc, char *argv[])
         QApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
     }
 
+    // Only one instance syncs the signed-in account; launching it again hands
+    // over to the running one and exits here. Demo and screenshot runs keep
+    // their own window, and need no session bus offscreen and in CI.
+    KDBusService *service = nullptr;
+    if (!parser.isSet(demo) && !parser.isSet(screenshot)) {
+        service = new KDBusService(KDBusService::Unique, &app);
+    }
+
     KStream::Gmail::Account account;
     auto *window = new KStream::Ui::MainWindow(parser.isSet(demo) ? nullptr : &account);
     window->setAttribute(Qt::WA_DeleteOnClose);
@@ -67,6 +81,15 @@ int main(int argc, char *argv[])
         window->start();
     }
     window->show();
+
+    if (service) {
+        QObject::connect(service, &KDBusService::activateRequested, window, [window] {
+            // Picks up the second launch's startup id or Wayland activation
+            // token, which KDBusService passes along in the environment.
+            KWindowSystem::updateStartupId(window->windowHandle());
+            window->bringToFront();
+        });
+    }
 
     if (parser.isSet(screenshot)) {
         const QString path = parser.value(screenshot);

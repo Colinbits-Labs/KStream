@@ -488,18 +488,23 @@ void MainWindow::reloadEverything()
     refresh();
 }
 
-void MainWindow::openFromNotification(const QString &threadId, const QString &activationToken)
+void MainWindow::bringToFront()
 {
-    // Wayland only lets a window raise itself with the token from the click.
-    if (!activationToken.isEmpty()) {
-        KWindowSystem::setCurrentXdgActivationToken(activationToken);
-    }
     if (isMinimized()) {
         showNormal();
     }
     show();
     raise();
     KWindowSystem::activateWindow(windowHandle());
+}
+
+void MainWindow::openFromNotification(const QString &threadId, const QString &activationToken)
+{
+    // Wayland only lets a window raise itself with the token from the click.
+    if (!activationToken.isEmpty()) {
+        KWindowSystem::setCurrentXdgActivationToken(activationToken);
+    }
+    bringToFront();
 
     m_sidebar->select(Sidebar::Mailbox::Inbox);
     const QModelIndex thread = m_filter->mapFromSource(m_threads->indexOf(threadId));
