@@ -58,6 +58,10 @@ public:
     /// Shows the mailbox of the account that just signed in as @p profile:
     /// labels, the Inbox and counts, then live updates.
     QCoro::Task<> openAccount(Gmail::Profile profile);
+    /// Shows, raises and focuses the window. On Wayland the compositor only
+    /// allows this with the activation token of whatever asked for it, set
+    /// first with KWindowSystem::setCurrentXdgActivationToken().
+    void bringToFront();
 
     [[nodiscard]] ThreadListView *threadList() const;
     [[nodiscard]] ReaderView *reader() const;
