@@ -3,6 +3,7 @@
 
 [Global]
 IconName=mail-unread
+DesktopEntry=io.github.colinbits_labs.kstream
 Comment=KStream
 
 [Event/newMail]

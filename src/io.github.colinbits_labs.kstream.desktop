@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Colin Wood
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Desktop Entry]
+Type=Application
+Name=KStream
+GenericName=Mail Client
+Comment=A native KDE client for Gmail
+Exec=kstream
+Icon=internet-mail
+Terminal=false
+StartupNotify=true
+StartupWMClass=kstream
+Categories=Qt;KDE;Network;Email;
+Keywords=mail;email;e-mail;gmail;inbox;
