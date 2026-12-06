@@ -30,7 +30,7 @@ stored on disk. Everything can be tried without an account against a built-in de
 6. Packaging
 7. Offline mode: local cache and sync
 
-The [project board](https://github.com/users/cwood/projects/3) has the details.
+The [project board](https://github.com/orgs/Colinbits-Labs/projects/1) has the details.
 
 ## Building
 
