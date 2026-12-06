@@ -351,6 +351,23 @@ void ThreadFilterModel::setSearchText(const QString &text)
     endFilterChange(Direction::Rows);
 }
 
+void ThreadFilterModel::setSearchResults(std::optional<QSet<QString>> threadIds)
+{
+    beginFilterChange();
+    m_results = std::move(threadIds);
+    endFilterChange(Direction::Rows);
+}
+
+void ThreadFilterModel::addSearchResults(const QStringList &threadIds)
+{
+    beginFilterChange();
+    if (!m_results) {
+        m_results.emplace();
+    }
+    m_results->unite(QSet<QString>(threadIds.cbegin(), threadIds.cend()));
+    endFilterChange(Direction::Rows);
+}
+
 QString ThreadFilterModel::threadId(const QModelIndex &proxyIndex) const
 {
     return proxyIndex.data(ThreadListModel::ThreadIdRole).toString();
@@ -376,6 +393,9 @@ void ThreadFilterModel::fetchMore(const QModelIndex &parent)
 bool ThreadFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex & /*sourceParent*/) const
 {
     const Mail::Thread &t = m_threads->thread(sourceRow);
+    if (m_results) {
+        return m_results->contains(t.id);
+    }
     if (!m_query.matches(t)) {
         return false;
     }

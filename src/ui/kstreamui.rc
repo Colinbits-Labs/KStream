@@ -4,7 +4,7 @@
     SPDX-FileCopyrightText: 2026 Colin Wood
     SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<gui name="kstream" version="3"
+<gui name="kstream" version="4"
      xmlns="http://www.kde.org/standards/kxmlgui/1.0"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0 http://www.kde.org/standards/kxmlgui/1.0/kxmlgui.xsd">
@@ -16,6 +16,7 @@
     </Menu>
     <Menu name="edit">
       <Action name="focus_search"/>
+      <Action name="clear_search"/>
     </Menu>
     <Menu name="view">
       <Action name="show_sidebar"/>

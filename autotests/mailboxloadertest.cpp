@@ -38,7 +38,7 @@ private Q_SLOTS:
 
     void firstPageKeepsGmailsOrder()
     {
-        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, 25, {}));
+        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, {}, 25, {}));
         QVERIFY(page.has_value());
         QCOMPARE(ids(page->threads), (QStringList{u"18c0ffee0000a001"_s, u"18c0ffee0000a000"_s}));
         QCOMPARE(page->nextPageToken, u"page-2"_s);
@@ -50,7 +50,7 @@ private Q_SLOTS:
 
     void nextPageFollowsTheToken()
     {
-        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, u"page-2"_s, 25, {}));
+        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, u"page-2"_s, 25, {}));
         QVERIFY(page.has_value());
         QCOMPARE(ids(page->threads), QStringList{u"18c0ffee00009fff"_s});
         QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"pageToken"_s), u"page-2"_s);
@@ -59,9 +59,10 @@ private Q_SLOTS:
 
     void pageSkipsLoadedThreads()
     {
-        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, 25, {u"18c0ffee0000a001"_s}));
+        const auto page = QCoro::waitFor(Sync::threadPage(m_gmail.client(), {u"INBOX"_s}, {}, {}, 25, {u"18c0ffee0000a001"_s}));
         QVERIFY(page.has_value());
         QCOMPARE(ids(page->threads), QStringList{u"18c0ffee0000a000"_s});
+        QCOMPARE(page->threadIds, (QStringList{u"18c0ffee0000a001"_s, u"18c0ffee0000a000"_s}));
         QCOMPARE(m_gmail.threadGets, QStringList{u"18c0ffee0000a000"_s});
     }
 

@@ -16,18 +16,23 @@
 namespace KStream::Sync
 {
 
-/// One page of a mailbox, newest first.
+/// One page of a mailbox or search, newest first.
 struct ThreadPage {
+    /// Every thread on the page, in Gmail's order, loaded before or not.
+    QStringList threadIds;
+    /// The threads on the page that were not loaded yet.
     QList<Mail::Thread> threads;
     /// Where the next page starts; empty on the last page.
     QString nextPageToken;
 };
 
 /// Up to @p count threads carrying every label in @p labelIds (none means All
-/// Mail), starting at @p pageToken (empty for the newest). Threads whose ids
-/// are in @p loaded are listed but not fetched again, so they are missing
-/// from the result.
-[[nodiscard]] QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringList labelIds, QString pageToken, int count, QSet<QString> loaded);
+/// Mail) and matching @p search (Gmail's search syntax; empty matches all),
+/// starting at @p pageToken (empty for the newest). Threads whose ids are in
+/// @p loaded are listed but not fetched again, so they are only in the
+/// page's threadIds.
+[[nodiscard]] QCoro::Task<Gmail::Result<ThreadPage>>
+threadPage(Gmail::Client client, QStringList labelIds, QString search, QString pageToken, int count, QSet<QString> loaded);
 
 /// The threads with @p ids, in that order, with their messages' metadata.
 /// Threads deleted since their ids were listed are left out.

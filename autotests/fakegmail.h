@@ -125,7 +125,19 @@ public:
                 return {errorBody(u"Invalid pageToken"_s), Status::BadRequest};
             }
             const bool secondPage = pageToken == u"page-2"_s;
-            return {gmailFixture(secondPage ? u"threads-page2.json"_s : u"threads-page1.json"_s)};
+            QJsonObject page = gmailFixture(secondPage ? u"threads-page2.json"_s : u"threads-page1.json"_s);
+            if (!request.query().hasQueryItem(u"q"_s)) {
+                return {page};
+            }
+            // A search finds the same pages under "found-" ids, so its results
+            // are threads no mailbox has loaded.
+            QJsonArray found;
+            const QJsonArray threads = page[u"threads"_s].toArray();
+            for (const auto &thread : threads) {
+                found.append(QJsonObject{{u"id"_s, QString(u"found-"_s + thread[u"id"_s].toString())}});
+            }
+            page.insert(u"threads"_s, found);
+            return {page};
         });
         // Every id gets the fixture thread under its own id, except "deleted".
         // Other threads' message ids start with their thread id, so that

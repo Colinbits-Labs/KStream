@@ -118,6 +118,14 @@ private:
         });
     }
 
+    /// Waits for every download to finish, so none resumes into a window
+    /// the test has destroyed.
+    void waitUntilIdle() const
+    {
+        const auto *footer = m_window->findChild<QWidget *>(u"activityFooter"_s);
+        QTRY_VERIFY(footer->findChild<QLabel *>()->text().startsWith(u"Updated"_s));
+    }
+
     [[nodiscard]] Ui::MailboxBanner *banner() const
     {
         return m_window->findChild<Ui::MailboxBanner *>();
@@ -605,13 +613,93 @@ private Q_SLOTS:
         QCOMPARE(m_window->threadList()->placeholderText(), u"No conversations in Drafts"_s);
     }
 
-    void searchWithoutHitsSaysSo()
+    void demoSearchFiltersAsYouType()
     {
         auto *search = m_window->findChild<QLineEdit *>();
         QVERIFY(search);
+        const auto *model = m_window->threadList()->model();
+        const int all = model->rowCount();
+        const QString subject = model->index(0, 0).data(Ui::ThreadListModel::SubjectRole).toString();
+        search->setText(subject);
+        QVERIFY(model->rowCount() > 0 && model->rowCount() < all);
+        for (int row = 0; row < model->rowCount(); ++row) {
+            QVERIFY(model->index(row, 0).data(Ui::ThreadListModel::SubjectRole).toString().contains(subject));
+        }
+
         search->setText(u"zzzz"_s);
-        QCOMPARE(m_window->threadList()->model()->rowCount(), 0);
+        QCOMPARE(model->rowCount(), 0);
         QCOMPARE(m_window->threadList()->placeholderText(), u"No conversations match “zzzz”"_s);
+        action(u"clear_search"_s)->trigger();
+        QCOMPARE(model->rowCount(), all);
+    }
+
+    void searchAsksGmailOnEnterAndPages()
+    {
+        openSignedIn();
+        const auto *model = m_window->threadList()->model();
+        QTRY_COMPARE(model->rowCount(), 3);
+        const auto searches = [this] {
+            QList<QUrlQuery> found;
+            std::ranges::copy_if(m_gmail.queries, std::back_inserter(found), [](const QUrlQuery &query) {
+                return query.hasQueryItem(u"q"_s);
+            });
+            return found;
+        };
+        const QString query = u"from:ann@mail.example has:attachment label:bills"_s;
+        auto *search = m_window->findChild<QLineEdit *>();
+        QTest::keyClicks(search, query);
+        QVERIFY(searches().isEmpty());
+
+        QTest::keyClick(search, Qt::Key_Return);
+        QVERIFY(m_window->windowTitle().contains(u"Search Results"_s));
+        // Two threads on the first page and one more paged in as the list has room.
+        QTRY_COMPARE(model->rowCount(), 3);
+        QStringList shown{idAt(0), idAt(1), idAt(2)};
+        std::ranges::sort(shown);
+        QCOMPARE(shown, (QStringList{u"found-18c0ffee00009fff"_s, u"found-18c0ffee0000a000"_s, u"found-18c0ffee0000a001"_s}));
+        const QList<QUrlQuery> asked = searches();
+        QCOMPARE(asked.size(), 2);
+        for (const QUrlQuery &sent : asked) {
+            QCOMPARE(sent.queryItemValue(u"q"_s, QUrl::FullyDecoded), query);
+            QVERIFY(!sent.hasQueryItem(u"labelIds"_s));
+        }
+        QCOMPARE(asked.at(1).queryItemValue(u"pageToken"_s), u"page-2"_s);
+        waitUntilIdle();
+    }
+
+    void clearingSearchReturnsToMailbox()
+    {
+        openSignedIn();
+        auto *list = m_window->threadList();
+        QTRY_COMPARE(list->model()->rowCount(), 3);
+        list->setCurrentIndex(list->model()->index(1, 0));
+        const QString open = idAt(1);
+        QCOMPARE(m_window->reader()->threadId(), open);
+        auto *sidebar = m_window->findChild<Ui::Sidebar *>();
+        auto *search = m_window->findChild<QLineEdit *>();
+        const auto searchFor = [&](const QString &query) {
+            search->setText(query);
+            QTest::keyClick(search, Qt::Key_Return);
+            QTRY_VERIFY(list->model()->rowCount() == 3 && idAt(0).startsWith(u"found-"_s));
+        };
+
+        searchFor(u"has:attachment"_s);
+        QVERIFY(!sidebar->currentIndex().isValid());
+        QVERIFY(m_window->reader()->threadId().isEmpty());
+        QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
+        QTest::keyClick(search, Qt::Key_Escape);
+        QVERIFY(search->text().isEmpty());
+        QVERIFY(m_window->windowTitle().contains(u"Inbox"_s));
+        QCOMPARE(sidebar->currentIndex().data(Qt::DisplayRole).toString(), u"Inbox"_s);
+        QCOMPARE(m_window->reader()->threadId(), open);
+        QCOMPARE(list->currentIndex().data(Ui::ThreadListModel::ThreadIdRole).toString(), open);
+
+        // Picking a mailbox leaves the search too.
+        searchFor(u"label:bills"_s);
+        action(u"go_starred"_s)->trigger();
+        QVERIFY(search->text().isEmpty());
+        QVERIFY(m_window->windowTitle().contains(u"Starred"_s));
+        waitUntilIdle();
     }
 
     void listFetchesMoreAScreenBeforeTheEnd()

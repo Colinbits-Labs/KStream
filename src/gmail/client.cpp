@@ -286,7 +286,7 @@ QCoro::Task<Result<Mail::LabelCounts>> Client::labelCounts(QString id)
     };
 }
 
-QCoro::Task<Result<ThreadPage>> Client::threads(QStringList labelIds, QString pageToken, int maxResults)
+QCoro::Task<Result<ThreadPage>> Client::threads(QStringList labelIds, QString search, QString pageToken, int maxResults)
 {
     QUrlQuery query;
     for (const QString &label : std::as_const(labelIds)) {
@@ -295,6 +295,9 @@ QCoro::Task<Result<ThreadPage>> Client::threads(QStringList labelIds, QString pa
     // The API documents includeSpamTrash as the switch for returning spam and trash threads.
     if (labelIds.contains(Mail::Labels::Spam) || labelIds.contains(Mail::Labels::Trash)) {
         query.addQueryItem(u"includeSpamTrash"_s, u"true"_s);
+    }
+    if (!search.isEmpty()) {
+        query.addQueryItem(u"q"_s, search);
     }
     query.addQueryItem(u"maxResults"_s, QString::number(maxResults));
     if (!pageToken.isEmpty()) {
