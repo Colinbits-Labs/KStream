@@ -73,6 +73,44 @@ private:
         QCoro::connect(m_window->openAccount(profile), m_window.get(), [] { });
     }
 
+    /// openSignedIn(), then waits for the Inbox and for every label change
+    /// so far to reach the fake, and forgets them.
+    void openSignedInAndSettle()
+    {
+        openSignedIn();
+        QTRY_COMPARE(m_window->threadList()->model()->rowCount(), 3);
+        settle();
+        m_gmail.posts.clear();
+    }
+
+    /// Waits until Gmail has answered every label change.
+    void settle() const
+    {
+        QTRY_VERIFY(!m_window->threads()->hasPendingEdits());
+    }
+
+    void select(int row) const
+    {
+        m_window->threadList()->setCurrentIndex(m_window->threadList()->model()->index(row, 0));
+    }
+
+    /// The bodies of the label changes posted to @p path.
+    [[nodiscard]] QList<QJsonObject> postsTo(const QString &path) const
+    {
+        QList<QJsonObject> bodies;
+        for (const auto &post : m_gmail.posts) {
+            if (post.path == path) {
+                bodies.append(post.body);
+            }
+        }
+        return bodies;
+    }
+
+    [[nodiscard]] static QJsonObject labelChange(const QStringList &add, const QStringList &remove)
+    {
+        return {{u"addLabelIds"_s, QJsonArray::fromStringList(add)}, {u"removeLabelIds"_s, QJsonArray::fromStringList(remove)}};
+    }
+
     [[nodiscard]] qsizetype secondPageRequests() const
     {
         return std::ranges::count_if(m_gmail.queries, [](const QUrlQuery &query) {
@@ -133,6 +171,86 @@ private Q_SLOTS:
         const QModelIndex inbox = sidebar->model()->index(0, 0, sidebar->model()->index(0, 0));
         // FakeGmail reports a label's id length as its unread count.
         QTRY_COMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 5);
+    }
+
+    void openingAnUnreadThreadMarksItReadInGmail()
+    {
+        openSignedInAndSettle();
+        const QString id = idAt(1);
+        QVERIFY(m_window->threads()->find(id)->hasLabel(L::Unread));
+        select(1);
+        QVERIFY(!m_window->threads()->find(id)->hasLabel(L::Unread));
+        QTRY_COMPARE(postsTo(u"threads/%1/modify"_s.arg(id)), QList<QJsonObject>{labelChange({}, {L::Unread})});
+        settle();
+        QVERIFY(!m_window->threads()->find(id)->hasLabel(L::Unread));
+    }
+
+    void archiveIsSentAsThreadsModify()
+    {
+        openSignedInAndSettle();
+        select(0);
+        settle();
+        const QString id = idAt(0);
+        m_gmail.posts.clear();
+        action(u"archive"_s)->trigger();
+        QVERIFY(!m_window->threads()->find(id)->hasLabel(L::Inbox));
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 2);
+        settle();
+        QCOMPARE(postsTo(u"threads/%1/modify"_s.arg(id)), QList<QJsonObject>{labelChange({}, {L::Inbox})});
+        QVERIFY(postsTo(u"messages/batchModify"_s).isEmpty());
+        QVERIFY(!m_window->threads()->find(id)->hasLabel(L::Inbox));
+    }
+
+    void multiSelectionIsOneBatchModify()
+    {
+        openSignedInAndSettle();
+        const QHash<QString, QSet<QString>> messages = m_window->threads()->messageIds();
+        QSet<QString> expected;
+        for (const auto &ids : messages) {
+            expected.unite(ids);
+        }
+        QCOMPARE(expected.size(), 6);
+
+        action(KStandardAction::name(KStandardAction::SelectAll))->trigger();
+        action(u"trash"_s)->trigger();
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 0);
+        settle();
+        QCOMPARE(m_gmail.posts.size(), 1);
+        const QList<QJsonObject> batches = postsTo(u"messages/batchModify"_s);
+        QCOMPARE(batches.size(), 1);
+        QCOMPARE(batches.at(0)[u"addLabelIds"_s].toArray(), QJsonArray{L::Trash});
+        QCOMPARE(batches.at(0)[u"removeLabelIds"_s].toArray(), QJsonArray{L::Inbox});
+        const QStringList ids = batches.at(0)[u"ids"_s].toVariant().toStringList();
+        QCOMPARE(ids.size(), expected.size());
+        QCOMPARE(QSet<QString>(ids.cbegin(), ids.cend()), expected);
+    }
+
+    void refusedChangeIsUndoneAndShown()
+    {
+        openSignedInAndSettle();
+        select(0);
+        const QString starred = idAt(0);
+        action(u"star"_s)->trigger();
+        settle();
+        QVERIFY(m_window->threads()->find(starred)->hasLabel(L::Starred));
+
+        m_gmail.modifyFailuresLeft = 1;
+        action(KStandardAction::name(KStandardAction::SelectAll))->trigger();
+        action(u"star"_s)->trigger();
+        for (int row = 0; row < 3; ++row) {
+            QVERIFY(m_window->threads()->find(idAt(row))->hasLabel(L::Starred));
+        }
+        QTRY_VERIFY(banner()->isVisible());
+        QVERIFY2(banner()->text().startsWith(u"Could not save the change to Gmail, so it was undone: Invalid label"_s), qPrintable(banner()->text()));
+        QVERIFY(!m_window->threads()->hasPendingEdits());
+        for (int row = 0; row < 3; ++row) {
+            QCOMPARE(m_window->threads()->find(idAt(row))->hasLabel(L::Starred), idAt(row) == starred);
+        }
+        QVERIFY(!action(u"star"_s)->isChecked());
+
+        // Only a change Gmail accepts clears the warning.
+        action(u"star"_s)->trigger();
+        QTRY_VERIFY(banner()->isHidden());
     }
 
     void listSaysLoadingWhileMailboxDownloads()

@@ -93,6 +93,63 @@ private Q_SLOTS:
         }
     }
 
+    void revertRestoresEachMessagesLabels()
+    {
+        auto thread = makeThread(u"a"_s, {L::Inbox, L::Starred});
+        thread.messages.append(makeThread(u"a"_s, {L::Inbox, L::Unread}).messages);
+        thread.messages[1].id = u"a-m1"_s;
+        Ui::ThreadListModel model;
+        model.setThreads({thread, makeThread(u"b"_s, {L::Inbox})});
+
+        const auto edit = model.modifyLabels({u"a"_s, u"b"_s, u"missing"_s}, {L::Starred}, {L::Inbox});
+        QCOMPARE(edit.threadIds, (QStringList{u"a"_s, u"b"_s}));
+        QCOMPARE(edit.messageIds, (QStringList{u"a-m0"_s, u"a-m1"_s, u"b-m0"_s}));
+        QVERIFY(model.hasPendingEdits());
+        QCOMPARE(model.find(u"a"_s)->messages.at(1).labelIds, (QSet<QString>{L::Starred, L::Unread}));
+
+        // Not the inverse change: the message that was starred stays starred.
+        model.revertEdit(edit.id);
+        QCOMPARE(model.find(u"a"_s)->messages.at(0).labelIds, (QSet<QString>{L::Inbox, L::Starred}));
+        QCOMPARE(model.find(u"a"_s)->messages.at(1).labelIds, (QSet<QString>{L::Inbox, L::Unread}));
+        QCOMPARE(model.find(u"b"_s)->messages.at(0).labelIds, QSet<QString>{L::Inbox});
+        QVERIFY(!model.hasPendingEdits());
+    }
+
+    void revertKeepsWhatALaterEditSet()
+    {
+        Ui::ThreadListModel model;
+        model.setThreads({makeThread(u"a"_s, {L::Inbox})});
+        const auto archive = model.modifyLabels({u"a"_s}, {}, {L::Inbox});
+        const auto trash = model.modifyLabels({u"a"_s}, {L::Trash}, {L::Inbox});
+        model.confirmEdit(trash.id);
+        QVERIFY(model.hasPendingEdits());
+
+        // Gmail applied the trash request, which removed INBOX itself.
+        model.revertEdit(archive.id);
+        QCOMPARE(model.find(u"a"_s)->messages.at(0).labelIds, QSet<QString>{L::Trash});
+        QVERIFY(!model.hasPendingEdits());
+    }
+
+    void revertingOverlappingEditsInAnyOrderRestoresTheStart_data()
+    {
+        QTest::addColumn<bool>("olderFirst");
+        QTest::newRow("older first") << true;
+        QTest::newRow("younger first") << false;
+    }
+
+    void revertingOverlappingEditsInAnyOrderRestoresTheStart()
+    {
+        QFETCH(bool, olderFirst);
+        Ui::ThreadListModel model;
+        model.setThreads({makeThread(u"a"_s, {L::Inbox, L::Starred})});
+        const auto unstar = model.modifyLabels({u"a"_s}, {}, {L::Starred});
+        const auto star = model.modifyLabels({u"a"_s}, {L::Starred}, {});
+        model.revertEdit(olderFirst ? unstar.id : star.id);
+        model.revertEdit(olderFirst ? star.id : unstar.id);
+        QCOMPARE(model.find(u"a"_s)->messages.at(0).labelIds, (QSet<QString>{L::Inbox, L::Starred}));
+        QVERIFY(!model.hasPendingEdits());
+    }
+
     void trashedMessageOnlyHidesItself()
     {
         auto thread = makeThread(u"a"_s, {L::Inbox});

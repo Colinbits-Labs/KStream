@@ -19,6 +19,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QNetworkAccessManager;
 
@@ -120,6 +121,9 @@ public:
     /// A @p transfer, if given, reports progress and can cancel the request,
     /// which then fails with Error::Kind::Cancelled.
     [[nodiscard]] QCoro::Task<Result<QJsonObject>> get(QString path, QUrlQuery query, int cost, QPointer<Transfer> transfer = {});
+    /// POST @p body as JSON to @p path, with the same quota pacing, token
+    /// refresh and retries as get().
+    [[nodiscard]] QCoro::Task<Result<QJsonObject>> post(QString path, QJsonObject body, int cost);
 
     [[nodiscard]] QCoro::Task<Result<Profile>> profile();
     /// Every label, system and user, as raw Label resources (see parse.h).
@@ -142,8 +146,19 @@ public:
     /// Mailbox changes since @p startHistoryId. Fails with Error::Kind::NotFound
     /// once Gmail has expired that id, which calls for a full resync.
     [[nodiscard]] QCoro::Task<Result<HistoryPage>> history(QString startHistoryId, QString pageToken);
+    /// Adds and removes labels on every message of thread @p id, including
+    /// messages KStream has not loaded (threads.modify).
+    [[nodiscard]] QCoro::Task<Result<void>> modifyThread(QString id, QStringList add, QStringList remove);
+    /// Adds and removes labels on the messages with @p ids (messages.batchModify),
+    /// in one request per 1000 ids, the most Gmail takes at once. Stops at the
+    /// first request that fails; the ones before it stay applied.
+    [[nodiscard]] QCoro::Task<Result<void>> modifyMessages(QStringList ids, QStringList add, QStringList remove);
 
 private:
+    /// get() and post() in one, so both share pacing, token refresh and
+    /// retries. A @p body makes it a POST.
+    [[nodiscard]] QCoro::Task<Result<QJsonObject>> send(QUrl url, std::optional<QJsonObject> body, int cost, QPointer<Transfer> transfer);
+
     QNetworkAccessManager *m_network;
     TokenSource m_tokens;
     QUrl m_baseUrl;

@@ -179,6 +179,47 @@ private Q_SLOTS:
         QCOMPARE(page.error().kind, Gmail::Error::Kind::NotFound);
     }
 
+    void modifyThreadPostsLabelChanges()
+    {
+        auto c = client();
+        QVERIFY(QCoro::waitFor(c.modifyThread(u"t1"_s, {u"STARRED"_s}, {u"INBOX"_s, u"UNREAD"_s})).has_value());
+        QCOMPARE(m_gmail.posts.size(), 1);
+        QCOMPARE(m_gmail.posts.at(0).path, u"threads/t1/modify"_s);
+        const QJsonObject body{{u"addLabelIds"_s, QJsonArray{u"STARRED"_s}}, {u"removeLabelIds"_s, QJsonArray{u"INBOX"_s, u"UNREAD"_s}}};
+        QCOMPARE(m_gmail.posts.at(0).body, body);
+        // The body is sent again with the refreshed token.
+        QCOMPARE(m_gmail.tokenRequests, (QStringList{u"current"_s, u"refresh"_s}));
+    }
+
+    void modifyMessagesTakesAThousandIdsPerRequest()
+    {
+        QStringList ids;
+        for (int i = 0; i < 1001; ++i) {
+            ids.append(u"m"_s + QString::number(i));
+        }
+        auto c = client();
+        QVERIFY(QCoro::waitFor(c.modifyMessages(ids, {u"TRASH"_s}, {u"INBOX"_s})).has_value());
+        QCOMPARE(m_gmail.posts.size(), 2);
+        for (const auto &post : std::as_const(m_gmail.posts)) {
+            QCOMPARE(post.path, u"messages/batchModify"_s);
+            QCOMPARE(post.body[u"addLabelIds"_s].toArray(), QJsonArray{u"TRASH"_s});
+            QCOMPARE(post.body[u"removeLabelIds"_s].toArray(), QJsonArray{u"INBOX"_s});
+        }
+        QCOMPARE(m_gmail.posts.at(0).body[u"ids"_s].toArray().size(), 1000);
+        QCOMPARE(m_gmail.posts.at(1).body[u"ids"_s].toArray(), QJsonArray{u"m1000"_s});
+    }
+
+    void refusedModifyIsAnApiError()
+    {
+        m_gmail.modifyFailuresLeft = 1;
+        auto c = client();
+        const auto result = QCoro::waitFor(c.modifyMessages({u"m0"_s}, {}, {u"UNREAD"_s}));
+        QVERIFY(!result.has_value());
+        QCOMPARE(result.error().kind, Gmail::Error::Kind::Api);
+        QCOMPARE(result.error().message, u"Invalid label: Label_gone"_s);
+        QCOMPARE(m_gmail.posts.size(), 1);
+    }
+
     void apiErrorCarriesGoogleMessage()
     {
         auto c = client();

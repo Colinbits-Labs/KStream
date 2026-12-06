@@ -23,6 +23,7 @@ void ThreadListModel::setThreads(QList<Mail::Thread> threads)
 {
     beginResetModel();
     m_threads = std::move(threads);
+    m_edits.clear();
     endResetModel();
 }
 
@@ -142,23 +143,105 @@ const Mail::Thread *ThreadListModel::find(const QString &threadId) const
     return idx.isValid() ? &m_threads.at(idx.row()) : nullptr;
 }
 
-void ThreadListModel::modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
+ThreadListModel::LabelEdit ThreadListModel::modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
 {
+    LabelEdit edit{.id = m_nextEditId++, .threadIds = {}, .messageIds = {}};
+    PendingEdit pending{.id = edit.id, .undo = {}, .confirmed = false};
+    const QStringList touched = add + remove;
     for (const QString &id : threadIds) {
         const QModelIndex idx = indexOf(id);
         if (!idx.isValid()) {
             continue;
         }
+        edit.threadIds.append(id);
         // threads.modify applies the change to every message in the thread.
         for (auto &message : m_threads[idx.row()].messages) {
+            Mail::LabelChange undo{.threadId = id, .messageId = message.id, .add = {}, .remove = {}};
+            for (const QString &label : touched) {
+                (message.hasLabel(label) ? undo.add : undo.remove).append(label);
+            }
             for (const QString &label : remove) {
                 message.labelIds.remove(label);
             }
             for (const QString &label : add) {
                 message.labelIds.insert(label);
             }
+            edit.messageIds.append(message.id);
+            pending.undo.append(std::move(undo));
         }
         Q_EMIT dataChanged(idx, idx);
+    }
+    m_edits.append(std::move(pending));
+    return edit;
+}
+
+void ThreadListModel::confirmEdit(quint64 id)
+{
+    const auto edit = std::ranges::find(m_edits, id, &PendingEdit::id);
+    if (edit == m_edits.end()) {
+        return;
+    }
+    edit->confirmed = true;
+    dropSettledEdits();
+}
+
+void ThreadListModel::revertEdit(quint64 id)
+{
+    const auto edit = std::ranges::find(m_edits, id, &PendingEdit::id);
+    if (edit == m_edits.end()) {
+        return;
+    }
+    const auto position = std::distance(m_edits.begin(), edit);
+    const QList<Mail::LabelChange> undo = std::move(edit->undo);
+    m_edits.removeAt(position);
+
+    // The oldest younger edit that touched the same label on the same message
+    // recorded this edit's result as "before". That label is now its to
+    // settle, and if it is reverted too, it must restore what was there
+    // before this edit.
+    const auto handOver = [&](const Mail::LabelChange &change, const QString &label, bool had) {
+        for (auto later = m_edits.begin() + position; later != m_edits.end(); ++later) {
+            for (Mail::LabelChange &theirs : later->undo) {
+                const bool sameMessage = theirs.threadId == change.threadId && theirs.messageId == change.messageId;
+                if (!sameMessage || (!theirs.add.contains(label) && !theirs.remove.contains(label))) {
+                    continue;
+                }
+                theirs.add.removeOne(label);
+                theirs.remove.removeOne(label);
+                (had ? theirs.add : theirs.remove).append(label);
+                return true;
+            }
+        }
+        return false;
+    };
+    QList<Mail::LabelChange> restore;
+    for (const Mail::LabelChange &change : undo) {
+        Mail::LabelChange back{.threadId = change.threadId, .messageId = change.messageId, .add = {}, .remove = {}};
+        for (const QString &label : change.add) {
+            if (!handOver(change, label, true)) {
+                back.add.append(label);
+            }
+        }
+        for (const QString &label : change.remove) {
+            if (!handOver(change, label, false)) {
+                back.remove.append(label);
+            }
+        }
+        restore.append(std::move(back));
+    }
+    applyLabelChanges(restore);
+    dropSettledEdits();
+}
+
+bool ThreadListModel::hasPendingEdits() const
+{
+    return !m_edits.isEmpty();
+}
+
+void ThreadListModel::dropSettledEdits()
+{
+    while (!m_edits.isEmpty() && m_edits.constFirst().confirmed) {
+        m_edits.removeFirst();
     }
 }
 

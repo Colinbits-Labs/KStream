@@ -10,8 +10,8 @@
 namespace KStream::Ui
 {
 
-/// The warning above the mailbox. Each warning names the download that
-/// failed, and only that download succeeding hides it again, so warnings
+/// The warning above the mailbox. Each warning names the request that
+/// failed, and only that request succeeding hides it again, so warnings
 /// from repeated or unrelated requests do not make it slide in and out.
 class MailboxBanner : public KMessageWidget
 {
@@ -23,6 +23,8 @@ public:
         Mailbox,
         Counts,
         Updates,
+        /// Archiving, starring and other label changes sent to Gmail.
+        Actions,
     };
 
     explicit MailboxBanner(QWidget *parent = nullptr);

@@ -5,6 +5,7 @@
 
 #include "gmail/client.h"
 #include "mail/thread.h"
+#include "threadlistmodel.h"
 
 #include <KXmlGuiWindow>
 
@@ -35,8 +36,6 @@ class MailboxBanner;
 class NewMailNotifier;
 class ReaderView;
 class Sidebar;
-class ThreadFilterModel;
-class ThreadListModel;
 class ThreadListView;
 class WelcomePage;
 
@@ -98,6 +97,11 @@ private:
     void showCurrentThread();
     [[nodiscard]] QStringList selectedThreadIds() const;
     void modifySelection(const QStringList &add, const QStringList &remove);
+    /// Changes labels on @p threadIds in the window at once and, when signed
+    /// in, in Gmail, undoing the change if Gmail refuses it.
+    void modifyThreads(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
+    /// Sends @p edit to Gmail and settles it in the model.
+    QCoro::Task<> sendLabelEdit(ThreadListModel::LabelEdit edit, QStringList add, QStringList remove);
     void moveCurrent(int delta);
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
@@ -169,6 +173,10 @@ private:
     NewMailNotifier *m_notifier;
     /// Polls that failed in a row; one failure alone is not worth a warning.
     int m_pollFailures = 0;
+    /// Label edits sent to Gmail so far, so a poll can tell one began while it ran.
+    quint64 m_editsSent = 0;
+    /// Set while modifySelection() changes labels, which can shrink the selection.
+    bool m_modifyingSelection = false;
 };
 
 }

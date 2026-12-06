@@ -36,6 +36,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPointer>
+#include <QScopedValueRollback>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTimer>
@@ -178,6 +179,9 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
         }
     });
     connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+        if (m_modifyingSelection) {
+            return;
+        }
         updateActions();
         showCurrentThread();
     });
@@ -421,13 +425,17 @@ QCoro::Task<> MainWindow::poll()
     const bool loading = std::ranges::any_of(m_activities, [](const Activity &activity) {
         return activity.mailbox.has_value();
     });
-    if (!isOnline() || loading) {
+    // Likewise, history read before Gmail applied a label edit would undo
+    // the edit in the window. Skipping the poll replays that history later,
+    // after the edit's own record.
+    if (!isOnline() || loading || m_threads->hasPendingEdits()) {
         co_return;
     }
     const QString email = m_account->email();
     const QString start = m_historyId;
+    const quint64 editsSent = m_editsSent;
     Gmail::Result<Sync::HistoryUpdate> update = co_await Sync::changesSince(m_account->client(), start, m_threads->messageIds(), m_pageTokens.keys());
-    if (m_account->email() != email || m_historyId != start) {
+    if (m_account->email() != email || m_historyId != start || m_editsSent != editsSent) {
         co_return;
     }
     if (!update) {
@@ -772,7 +780,7 @@ void MainWindow::showCurrentThread()
     m_reader->setThread(thread);
     // Opening a conversation reads it, as in Gmail and Mimestream.
     if (thread.hasLabel(L::Unread)) {
-        m_threads->modifyLabels({thread.id}, {}, {L::Unread});
+        modifyThreads({thread.id}, {}, {L::Unread});
     }
 }
 
@@ -793,13 +801,53 @@ void MainWindow::modifySelection(const QStringList &add, const QStringList &remo
         return;
     }
     const int firstRow = std::ranges::min(rows, {}, &QModelIndex::row).row();
-    m_threads->modifyLabels(selectedThreadIds(), add, remove);
+    {
+        // Threads leave the mailbox one at a time. Reacting to each step
+        // would open the last selected thread on its way out and mark it
+        // read in Gmail.
+        const QScopedValueRollback modifying(m_modifyingSelection, true);
+        modifyThreads(selectedThreadIds(), add, remove);
+    }
+    updateActions();
+    showCurrentThread();
 
     // When the threads left this mailbox, continue with the next (older) one,
     // which now sits at the same row, like Gmail does after archiving.
     if (m_list->selectionModel()->selectedRows().isEmpty() && m_filter->rowCount() > 0) {
         m_list->setCurrentIndex(m_filter->index(std::min(firstRow, m_filter->rowCount() - 1), 0));
     }
+}
+
+void MainWindow::modifyThreads(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
+{
+    const ThreadListModel::LabelEdit edit = m_threads->modifyLabels(threadIds, add, remove);
+    // The demo mailbox has no Gmail to refuse the change.
+    if (!isOnline()) {
+        m_threads->confirmEdit(edit.id);
+        return;
+    }
+    ++m_editsSent;
+    QCoro::connect(sendLabelEdit(edit, add, remove), this, [] { });
+}
+
+QCoro::Task<> MainWindow::sendLabelEdit(ThreadListModel::LabelEdit edit, QStringList add, QStringList remove)
+{
+    const QString email = m_account->email();
+    // One thread costs a fifth of the quota with threads.modify, which also
+    // reaches messages that arrived since the thread was loaded. Several take
+    // one batchModify, rather than a request per thread.
+    const Gmail::Result<void> sent = edit.threadIds.size() == 1 ? co_await m_account->client().modifyThread(edit.threadIds.constFirst(), add, remove)
+                                                                : co_await m_account->client().modifyMessages(edit.messageIds, add, remove);
+    if (m_account->email() != email) {
+        co_return;
+    }
+    if (!sent) {
+        m_threads->revertEdit(edit.id);
+        m_banner->showWarning(MailboxBanner::Source::Actions, i18nc("@info", "Could not save the change to Gmail, so it was undone: %1", sent.error().message));
+        co_return;
+    }
+    m_threads->confirmEdit(edit.id);
+    m_banner->clearWarning(MailboxBanner::Source::Actions);
 }
 
 void MainWindow::moveCurrent(int delta)
