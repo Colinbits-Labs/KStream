@@ -11,6 +11,7 @@
 #include <QHttpServer>
 #include <QHttpServerResponse>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QTcpServer>
 
@@ -49,12 +50,45 @@ public:
     /// never retried, so each failure is one request.
     int pageFailuresLeft = 0;
 
+    /// A POST request, by its path below the user's API root.
+    struct Post {
+        QString path;
+        QJsonObject body;
+    };
+    /// Label changes received, in order.
+    QList<Post> posts;
+    /// How many more label changes fail, with a 400 that is never retried.
+    int modifyFailuresLeft = 0;
+
     explicit FakeGmail(QObject *parent = nullptr)
         : QObject(parent)
         , m_tcp(new QTcpServer(this))
     {
         using namespace Qt::StringLiterals;
         using Status = QHttpServerResponse::StatusCode;
+        using Method = QHttpServerRequest::Method;
+
+        // Before the GET routes, which take any method and would claim
+        // messages/batchModify as a message id. Like the profile, only the
+        // refreshed token is accepted, so POSTs go through the 401 retry too.
+        const auto modify = [this](const QString &path, const QHttpServerRequest &request, QHttpServerResponse success) -> QHttpServerResponse {
+            if (request.value("Authorization") != "Bearer fresh") {
+                return {errorBody(u"Invalid Credentials"_s), Status::Unauthorized};
+            }
+            posts.append({.path = path, .body = QJsonDocument::fromJson(request.body()).object()});
+            if (modifyFailuresLeft > 0) {
+                --modifyFailuresLeft;
+                return {errorBody(u"Invalid label: Label_gone"_s), Status::BadRequest};
+            }
+            return success;
+        };
+        m_server.route(u"/gmail/v1/users/me/threads/<arg>/modify"_s, Method::Post, [modify](const QString &id, const QHttpServerRequest &request) {
+            return modify(u"threads/%1/modify"_s.arg(id), request, QHttpServerResponse(QJsonObject{{u"id"_s, id}}));
+        });
+        // Gmail answers batchModify with an empty body.
+        m_server.route(u"/gmail/v1/users/me/messages/batchModify"_s, Method::Post, [modify](const QHttpServerRequest &request) {
+            return modify(u"messages/batchModify"_s, request, QHttpServerResponse(Status::NoContent));
+        });
 
         // Only the refreshed token is accepted here, to exercise the 401 retry.
         m_server.route(u"/gmail/v1/users/me/profile"_s, [](const QHttpServerRequest &request) -> QHttpServerResponse {
@@ -94,6 +128,8 @@ public:
             return {gmailFixture(secondPage ? u"threads-page2.json"_s : u"threads-page1.json"_s)};
         });
         // Every id gets the fixture thread under its own id, except "deleted".
+        // Other threads' message ids start with their thread id, so that
+        // message ids are unique across threads, as in Gmail.
         m_server.route(u"/gmail/v1/users/me/threads/<arg>"_s, [this](const QString &id, const QHttpServerRequest &request) -> QHttpServerResponse {
             queries.append(request.query());
             threadGets.append(id);
@@ -101,6 +137,17 @@ public:
                 return {errorBody(u"Requested entity was not found."_s), Status::NotFound};
             }
             QJsonObject thread = gmailFixture(u"thread.json"_s);
+            if (id != thread[u"id"_s].toString()) {
+                QJsonArray messages;
+                const QJsonArray fixture = thread[u"messages"_s].toArray();
+                for (const auto &value : fixture) {
+                    QJsonObject message = value.toObject();
+                    message.insert(u"id"_s, QString(id + u'-' + message[u"id"_s].toString()));
+                    message.insert(u"threadId"_s, id);
+                    messages.append(message);
+                }
+                thread.insert(u"messages"_s, messages);
+            }
             thread.insert(u"id"_s, id);
             return {thread};
         });
@@ -204,6 +251,8 @@ public:
         failuresLeft = 0;
         retryAfter.clear();
         pageFailuresLeft = 0;
+        posts.clear();
+        modifyFailuresLeft = 0;
     }
 
 private:

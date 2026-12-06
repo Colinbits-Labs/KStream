@@ -33,6 +33,8 @@ public:
 
     explicit ThreadListModel(QObject *parent = nullptr);
 
+    /// Replaces every thread and forgets pending edits: the new threads are
+    /// Gmail's state, which reverting an older edit must not overwrite.
     void setThreads(QList<Mail::Thread> threads);
     /// Replaces threads that are already loaded and appends the rest.
     void mergeThreads(const QList<Mail::Thread> &threads);
@@ -50,8 +52,25 @@ public:
     /// mergeThreads(), removeMessages() and removeThreads().
     [[nodiscard]] const Mail::Thread *find(const QString &threadId) const;
 
+    /// A change made by modifyLabels() that Gmail has yet to accept.
+    struct LabelEdit {
+        quint64 id = 0;
+        /// The threads changed: those asked for that are loaded.
+        QStringList threadIds;
+        /// Every message of those threads.
+        QStringList messageIds;
+    };
+
     /// Adds and removes labels on whole threads, like Gmail's threads.modify.
-    void modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
+    /// The change is pending until confirmEdit() or revertEdit() settles it.
+    LabelEdit modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
+    /// Gmail made the change; nothing will need to undo it.
+    void confirmEdit(quint64 id);
+    /// Gmail refused the change: puts each label it touched back as it was
+    /// before, unless a later edit set that label on that message since.
+    void revertEdit(quint64 id);
+    /// Whether an edit is waiting for Gmail.
+    [[nodiscard]] bool hasPendingEdits() const;
     /// Adds and removes labels on single messages, as history.list reports
     /// them. Messages that are not loaded are skipped.
     void applyLabelChanges(const QList<Mail::LabelChange> &changes);
@@ -63,7 +82,22 @@ public:
     [[nodiscard]] int count(const Mail::MailboxQuery &query) const;
 
 private:
+    /// What revertEdit() restores: per message, the labels the edit touched
+    /// that it had (add) and lacked (remove) beforehand.
+    struct PendingEdit {
+        quint64 id = 0;
+        QList<Mail::LabelChange> undo;
+        bool confirmed = false;
+    };
+
+    /// Drops settled edits from the front; later ones may still need them.
+    void dropSettledEdits();
+
     QList<Mail::Thread> m_threads;
+    /// Edits not yet settled, or settled but younger than one that is not,
+    /// oldest first.
+    QList<PendingEdit> m_edits;
+    quint64 m_nextEditId = 0;
 };
 
 /// The threads of one mailbox, newest first, narrowed further by the search field.

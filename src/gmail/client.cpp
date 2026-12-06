@@ -49,7 +49,12 @@ constexpr int Thread = 10;
 constexpr int Message = 5;
 constexpr int Attachment = 5;
 constexpr int History = 2;
+constexpr int ModifyThread = 10;
+constexpr int BatchModify = 50;
 }
+
+/// messages.batchModify takes at most this many ids per request.
+constexpr qsizetype MaxBatchModifyIds = 1000;
 
 /// Five attempts wait 1, 2, 4 and 8 seconds plus jitter in between, so a
 /// request gives up after about 15 seconds.
@@ -161,6 +166,17 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int 
 {
     QUrl url = m_baseUrl.resolved(QUrl(path));
     url.setQuery(query);
+    co_return co_await send(std::move(url), std::nullopt, cost, std::move(transfer));
+}
+
+QCoro::Task<Result<QJsonObject>> Client::post(QString path, QJsonObject body, int cost)
+{
+    co_return co_await send(m_baseUrl.resolved(QUrl(path)), std::move(body), cost, {});
+}
+
+QCoro::Task<Result<QJsonObject>> Client::send(QUrl url, std::optional<QJsonObject> body, int cost, QPointer<Transfer> transfer)
+{
+    const QByteArray payload = body ? QJsonDocument(*body).toJson(QJsonDocument::Compact) : QByteArray();
 
     // A destroyed transfer counts as cancelled: whoever wanted the data is gone.
     const bool tracked = transfer;
@@ -184,7 +200,10 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int 
         }
         QNetworkRequest request(url);
         request.setRawHeader("Authorization", "Bearer " + token->toUtf8());
-        const std::unique_ptr<QNetworkReply, DeleteLater> reply(m_network->get(request));
+        if (body) {
+            request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
+        }
+        const std::unique_ptr<QNetworkReply, DeleteLater> reply(body ? m_network->post(request, payload) : m_network->get(request));
         if (transfer) {
             QObject::connect(reply.get(), &QNetworkReply::downloadProgress, transfer, &Transfer::progress);
             QObject::connect(transfer, &Transfer::cancelRequested, reply.get(), &QNetworkReply::abort);
@@ -215,7 +234,7 @@ QCoro::Task<Result<QJsonObject>> Client::get(QString path, QUrlQuery query, int 
         if (rateLimited) {
             co_return std::unexpected(Error{
                 .kind = Error::Kind::RateLimited,
-                .message = i18n("Gmail is limiting how fast KStream can download. Try again in a minute."),
+                .message = i18n("Gmail is limiting how many requests KStream can make. Try again in a minute."),
             });
         }
         if (status >= 400) {
@@ -347,5 +366,31 @@ QCoro::Task<Result<HistoryPage>> Client::history(QString startHistoryId, QString
         page.labelsRemoved.append(historyMessages(record["labelsRemoved"_L1]));
     }
     co_return page;
+}
+
+QCoro::Task<Result<void>> Client::modifyThread(QString id, QStringList add, QStringList remove)
+{
+    const QJsonObject body{{u"addLabelIds"_s, QJsonArray::fromStringList(add)}, {u"removeLabelIds"_s, QJsonArray::fromStringList(remove)}};
+    const Result<QJsonObject> json = co_await post(u"threads/%1/modify"_s.arg(id), body, Cost::ModifyThread);
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    co_return {};
+}
+
+QCoro::Task<Result<void>> Client::modifyMessages(QStringList ids, QStringList add, QStringList remove)
+{
+    for (qsizetype first = 0; first < ids.size(); first += MaxBatchModifyIds) {
+        const QJsonObject body{
+            {u"ids"_s, QJsonArray::fromStringList(ids.mid(first, MaxBatchModifyIds))},
+            {u"addLabelIds"_s, QJsonArray::fromStringList(add)},
+            {u"removeLabelIds"_s, QJsonArray::fromStringList(remove)},
+        };
+        const Result<QJsonObject> json = co_await post(u"messages/batchModify"_s, body, Cost::BatchModify);
+        if (!json) {
+            co_return std::unexpected(json.error());
+        }
+    }
+    co_return {};
 }
 }

@@ -16,9 +16,11 @@ Early development, usable for reading mail. With a Gmail account, KStream:
 - picks up new mail by polling Gmail and notifies you about new Primary mail;
 - shows conversations, with HTML mail in a sandboxed view: no scripts, nothing fetched from the web, and remote
   images only when you allow them for a message, a sender or all mail;
-- lists attachments and downloads one only when you open or save it.
+- lists attachments and downloads one only when you open or save it;
+- archives, trashes, reports spam, stars and marks read or unread in Gmail, at once in the window and undone
+  with a warning if Gmail refuses.
 
-Not there yet: archive, star, label and other actions change only the window, not Gmail (milestone 4); search
+Not there yet: labelling, moving, snoozing and undo (milestone 4); search
 filters the threads already loaded; inline images; composing. Mail is loaded on demand and nothing is
 stored on disk. Everything can be tried without an account against a built-in demo mailbox with `--demo`.
 
