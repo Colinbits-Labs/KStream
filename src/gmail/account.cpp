@@ -167,6 +167,13 @@ Account::Account(QObject *parent)
     });
 }
 
+Account::Account(QString email, Client client, QObject *parent)
+    : Account(parent)
+{
+    m_client = std::move(client);
+    m_email = std::move(email);
+}
+
 Account::~Account() = default;
 
 bool Account::hasSavedSession() const

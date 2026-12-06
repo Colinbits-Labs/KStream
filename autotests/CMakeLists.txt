@@ -3,7 +3,6 @@
 
 ecm_add_tests(
     threadlistmodeltest.cpp
-    mainwindowtest.cpp
     gmailparsetest.cpp
     quotatest.cpp
     newmailnotifiertest.cpp
@@ -15,6 +14,7 @@ ecm_add_tests(
     mailboxloadertest.cpp
     historysynctest.cpp
     mailviewtest.cpp
+    mainwindowtest.cpp
     LINK_LIBRARIES kstreamcore Qt6::Test Qt6::HttpServer
 )
 

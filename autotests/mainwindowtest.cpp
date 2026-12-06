@@ -4,6 +4,8 @@
 #include "ui/mainwindow.h"
 
 #include "demo/demomailbox.h"
+#include "fakegmail.h"
+#include "gmail/account.h"
 #include "gmail/client.h"
 #include "mail/labels.h"
 #include "ui/mailboxbanner.h"
@@ -34,6 +36,7 @@
 #include <QTest>
 #include <QToolButton>
 
+#include <algorithm>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -45,6 +48,9 @@ class MainWindowTest : public QObject
     Q_OBJECT
 
 private:
+    FakeGmail m_gmail;
+    // Declared before the window, which uses it until it is destroyed.
+    std::unique_ptr<Gmail::Account> m_account;
     std::unique_ptr<Ui::MainWindow> m_window;
 
     [[nodiscard]] QAction *action(const QString &name) const
@@ -54,6 +60,29 @@ private:
             qFatal("missing action %s", qPrintable(name));
         }
         return a;
+    }
+
+    /// Replaces the demo window with one signed in to the fake Gmail, which
+    /// starts loading its labels and Inbox.
+    void openSignedIn()
+    {
+        m_account = std::make_unique<Gmail::Account>(u"ada@example.com"_s, m_gmail.client());
+        m_window = std::make_unique<Ui::MainWindow>(m_account.get());
+        m_window->show();
+        const Gmail::Profile profile{.emailAddress = u"ada@example.com"_s, .messagesTotal = 1234, .threadsTotal = 567, .historyId = u"98765"_s};
+        QCoro::connect(m_window->openAccount(profile), m_window.get(), [] { });
+    }
+
+    [[nodiscard]] qsizetype secondPageRequests() const
+    {
+        return std::ranges::count_if(m_gmail.queries, [](const QUrlQuery &query) {
+            return query.queryItemValue(u"pageToken"_s) == u"page-2"_s;
+        });
+    }
+
+    [[nodiscard]] Ui::MailboxBanner *banner() const
+    {
+        return m_window->findChild<Ui::MailboxBanner *>();
     }
 
     [[nodiscard]] QString idAt(int row) const
@@ -80,6 +109,8 @@ private Q_SLOTS:
     void cleanup()
     {
         m_window.reset();
+        m_account.reset();
+        m_gmail.clear();
         KSharedConfig::openConfig()->deleteGroup(u"RemoteImages"_s);
     }
 
@@ -89,6 +120,79 @@ private Q_SLOTS:
         window.start();
         QVERIFY(window.windowTitle().contains(u"Welcome"_s));
         QVERIFY(!window.actionCollection()->action(u"sign_out"_s)->isEnabled());
+    }
+
+    void signedInWindowLoadsInboxAndCounts()
+    {
+        openSignedIn();
+        QTRY_COMPARE(m_window->threadList()->model()->rowCount(), 3);
+        QVERIFY(m_window->windowTitle().contains(u"Inbox"_s));
+        QVERIFY(action(KStandardAction::name(KStandardAction::Redisplay))->isEnabled());
+        auto *sidebar = m_window->findChild<Ui::Sidebar *>();
+        QVERIFY(sidebar);
+        const QModelIndex inbox = sidebar->model()->index(0, 0, sidebar->model()->index(0, 0));
+        // FakeGmail reports a label's id length as its unread count.
+        QTRY_COMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 5);
+    }
+
+    void listSaysLoadingWhileMailboxDownloads()
+    {
+        openSignedIn();
+        auto *sidebar = m_window->findChild<Ui::Sidebar *>();
+        QVERIFY(sidebar);
+        // Connected after the window's own handler, which starts the download
+        // and returns once it waits on the network.
+        QStringList placeholders;
+        const QObject scope;
+        connect(sidebar, &Ui::Sidebar::mailboxSelected, &scope, [&] {
+            QCOMPARE(m_window->threadList()->model()->rowCount(), 0);
+            placeholders.append(m_window->threadList()->placeholderText());
+        });
+        QTRY_COMPARE(placeholders, QStringList{u"Loading conversations…"_s});
+        QTRY_COMPARE(m_window->threadList()->model()->rowCount(), 3);
+    }
+
+    void failedPageShowsBannerAndStopsPaging()
+    {
+        m_gmail.pageFailuresLeft = 1;
+        openSignedIn();
+        QTRY_VERIFY(banner()->isVisible());
+        QVERIFY2(banner()->text().startsWith(u"Could not download Inbox"_s), qPrintable(banner()->text()));
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 2);
+        QVERIFY(!m_window->threadList()->model()->canFetchMore({}));
+
+        // Without paging stopped, the view would ask again on every layout.
+        m_window->resize(m_window->size() + QSize(0, 40));
+        QTest::qWait(50);
+        QCOMPARE(secondPageRequests(), 1);
+
+        action(KStandardAction::name(KStandardAction::Redisplay))->trigger();
+        QTRY_COMPARE(m_window->threadList()->model()->rowCount(), 3);
+        QCOMPARE(secondPageRequests(), 2);
+        QTRY_VERIFY(banner()->isHidden());
+    }
+
+    void reachingTheEndRequestsTheNextPageOnce()
+    {
+        openSignedIn();
+        auto *model = m_window->threadList()->model();
+        auto *filter = qobject_cast<Ui::ThreadFilterModel *>(model);
+        QVERIFY(filter);
+        // Asks again as soon as the first request starts, as a view would
+        // while the user keeps scrolling; only once, so a regression fails
+        // the comparison below rather than recursing.
+        QList<bool> moreWhileLoading;
+        const QObject scope;
+        connect(filter, &Ui::ThreadFilterModel::moreRequested, &scope, [&] {
+            moreWhileLoading.append(model->canFetchMore({}));
+            if (moreWhileLoading.size() == 1) {
+                model->fetchMore({});
+            }
+        });
+        QTRY_COMPARE(model->rowCount(), 3);
+        QCOMPARE(moreWhileLoading, QList<bool>{false});
+        QCOMPARE(secondPageRequests(), 1);
+        QVERIFY(!model->canFetchMore({}));
     }
 
     void defaultsToGmailShortcuts()
