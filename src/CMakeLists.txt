@@ -75,3 +75,4 @@ target_link_libraries(kstream PRIVATE
 
 install(TARGETS kstream ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES kstream.notifyrc DESTINATION ${KDE_INSTALL_KNOTIFYRCDIR})
+install(PROGRAMS io.github.colinbits_labs.kstream.desktop DESTINATION ${KDE_INSTALL_APPDIR})

@@ -44,6 +44,13 @@ ctest --preset dev
 ./build/dev/bin/kstream --demo
 ```
 
+To start KStream from the application launcher and get its notifications, install it into your home directory
+(make sure `~/.local/bin` is on your `PATH`):
+
+```sh
+cmake --install build/dev --prefix ~/.local
+```
+
 ### Google sign-in for development
 
 Gmail access needs your own OAuth client until KStream ships one:
