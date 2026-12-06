@@ -87,28 +87,31 @@ tests link the real code.
 
 ## Workflow: board, backlog, finish first
 
-Work is planned on the GitHub Project board (https://github.com/users/cwood/projects/3, project number 3): epics per
+Work is planned on the GitHub Project board (https://github.com/orgs/Colinbits-Labs/projects/1, project number 1): epics per
 milestone, stories as sub-issues with acceptance criteria, 2-week sprints.
 
 - Work one story at a time, from the current sprint's **Ready** column. Move
-  it to In Progress when starting and In Review when its PR/commit is up.
+  it to In Progress when starting. The board's workflows do the rest: a PR
+  whose description says `Closes #N` moves the card to In Review, and the
+  merge closes the issue and moves it to Done.
 - **Finish the current story first.** Anything discovered along the way that
   is not needed for the story's acceptance criteria (a bug elsewhere, a nicer
   UI idea, a refactor, a missing feature) becomes a **backlog issue**, not a
   scope expansion. The owner reviews the backlog later and decides.
 - Creating a backlog issue: `gh issue create --repo Colinbits-Labs/KStream` with a
   `type:` label, an `area:` label and the matching milestone (or `Polish`), a
-  short why plus an acceptance-criteria checklist, then
-  `gh project item-add 3 --owner cwood --url <issue-url>`; it lands
-  in Backlog. Mention every issue you filed in your end-of-task summary.
+  short why plus an acceptance-criteria checklist. The board adds it to
+  Backlog automatically. Mention every issue you filed in your end-of-task
+  summary.
 - Small fixes that are required for the current story's acceptance criteria
   are part of the story, not backlog items.
 - When a story changes what works for a user, update the Status section of
   README.md in the same commit.
-- Moving a card: `gh project item-list 3 --owner cwood --format json` gives
+- Moving a card: `gh project item-list 1 --owner Colinbits-Labs --format json` gives
   item ids; `gh project item-edit` with the Status field id and option id
-  (`gh project field-list 3 --owner cwood --format json`) sets the column.
-  Close the issue (`Closes #N` in the commit) when its criteria are met.
+  (`gh project field-list 1 --owner Colinbits-Labs --format json`) sets the column.
+  Close the issue (`Closes #N` in the commit and PR description) when its
+  criteria are met.
 - A commit for a story names its issue at the end of the subject, e.g.
   `Load each mailbox from Gmail (#48)`, so `git log --oneline` maps to the
   board. The squash merge appends ` (#NN)` for the PR and cannot be edited
