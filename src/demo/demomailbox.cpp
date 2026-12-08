@@ -5,6 +5,8 @@
 
 #include "mail/labels.h"
 
+#include <KLocalizedString>
+
 #include <QMimeDatabase>
 #include <QRandomGenerator>
 
@@ -267,4 +269,19 @@ Mailbox generate(int threadCount, const QDateTime &now)
     return box;
 }
 
+Mail::Thread sentThread(const Mail::OutgoingMessage &message, const QDateTime &now)
+{
+    const QString id = u"demo-sent-%1"_s.arg(now.toMSecsSinceEpoch());
+    const Mail::Message sent{
+        .id = id,
+        .from = {.name = i18nc("@item sender of the user's own message", "me"), .address = {}},
+        .to = message.to + message.cc + message.bcc,
+        .date = now,
+        .snippet = message.text.simplified().left(200),
+        .body = Mail::Body{.text = message.text, .html = message.html, .attachments = {}},
+        .labelIds = {Mail::Labels::Sent},
+        .hasAttachment = false,
+    };
+    return {.id = id, .subject = message.subject, .messages = {sent}};
+}
 }

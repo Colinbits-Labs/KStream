@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<!--
+    SPDX-FileCopyrightText: 2026 Colin Wood
+    SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<gui name="kstreamcomposer" version="1"
+     xmlns="http://www.kde.org/standards/kxmlgui/1.0"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0 http://www.kde.org/standards/kxmlgui/1.0/kxmlgui.xsd">
+  <MenuBar>
+    <Menu name="file">
+      <Action name="send"/>
+    </Menu>
+    <Menu name="view">
+      <Action name="show_cc_bcc"/>
+    </Menu>
+    <Menu name="format">
+      <text context="@title:menu">F&amp;ormat</text>
+      <Action name="format_rich_text"/>
+      <Separator/>
+      <Action name="format_text_bold"/>
+      <Action name="format_text_italic"/>
+      <Action name="format_text_underline"/>
+      <Action name="format_text_strikeout"/>
+      <Separator/>
+      <Action name="format_heading_level"/>
+      <Action name="format_list_style"/>
+      <Action name="format_list_indent_more"/>
+      <Action name="format_list_indent_less"/>
+      <Separator/>
+      <Action name="format_align_left"/>
+      <Action name="format_align_center"/>
+      <Action name="format_align_right"/>
+      <Action name="format_align_justify"/>
+      <Separator/>
+      <Action name="manage_link"/>
+      <Action name="insert_horizontal_rule"/>
+      <Separator/>
+      <Action name="format_text_foreground_color"/>
+      <Action name="format_text_background_color"/>
+      <Action name="format_reset"/>
+    </Menu>
+  </MenuBar>
+
+  <ToolBar name="mainToolBar" noMerge="1">
+    <text context="@title:menu">Main Toolbar</text>
+    <Action name="send"/>
+    <Separator/>
+    <Action name="show_cc_bcc"/>
+    <Action name="format_rich_text"/>
+  </ToolBar>
+
+  <ToolBar name="formatToolBar" noMerge="1">
+    <text context="@title:menu">Formatting Toolbar</text>
+    <Action name="format_text_bold"/>
+    <Action name="format_text_italic"/>
+    <Action name="format_text_underline"/>
+    <Action name="format_text_strikeout"/>
+    <Separator/>
+    <Action name="format_list_style"/>
+    <Action name="format_list_indent_more"/>
+    <Action name="format_list_indent_less"/>
+    <Separator/>
+    <Action name="manage_link"/>
+  </ToolBar>
+</gui>

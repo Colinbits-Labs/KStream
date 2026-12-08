@@ -35,6 +35,7 @@ find_package(Qt6Keychain 0.14 REQUIRED)
 find_package(QCoro6 0.10 REQUIRED COMPONENTS Core Network)
 qcoro_enable_coroutines()
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
+    Codecs
     ConfigWidgets
     CoreAddons
     Crash
@@ -48,6 +49,8 @@ find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     WindowSystem
     XmlGui
 )
+# The composer's editor: rich text, Sonnet spellcheck and formatting actions.
+find_package(KPim6TextEdit REQUIRED)
 
 # OAuth client baked into release builds. Google treats a desktop app's client
 # secret as non-confidential, but it scans public repositories and revokes any

@@ -54,6 +54,12 @@ struct HistoryMessage {
     QStringList labelIds;
 };
 
+/// Where Gmail filed a message it sent.
+struct SentMessage {
+    QString id;
+    QString threadId;
+};
+
 /// One page of history.list, flattened across its records in order.
 struct HistoryPage {
     QList<HistoryMessage> messagesAdded;
@@ -155,6 +161,10 @@ public:
     /// in one request per 1000 ids, the most Gmail takes at once. Stops at the
     /// first request that fails; the ones before it stay applied.
     [[nodiscard]] QCoro::Task<Result<void>> modifyMessages(QStringList ids, QStringList add, QStringList remove);
+
+    /// Sends @p mime, a complete RFC 5322 message, from the signed-in user
+    /// (messages.send). Gmail files a copy under SENT.
+    [[nodiscard]] QCoro::Task<Result<SentMessage>> sendMessage(QByteArray mime);
 
 private:
     /// get() and post() in one, so both share pacing, token refresh and
