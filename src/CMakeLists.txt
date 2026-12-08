@@ -6,6 +6,7 @@ add_library(kstreamcore STATIC)
 target_sources(kstreamcore PRIVATE
     mail/labels.h
     mail/mailboxquery.cpp mail/mailboxquery.h
+    mail/quote.cpp mail/quote.h
     mail/outgoing.cpp mail/outgoing.h
     mail/reply.cpp mail/reply.h
     mail/thread.cpp mail/thread.h

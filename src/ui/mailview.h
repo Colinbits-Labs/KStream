@@ -16,12 +16,17 @@ namespace KStream::Ui
 /// rather than in the theme's colours.
 [[nodiscard]] bool hasOwnColours(const QString &html);
 
+/// Opens a link from a message in the user's browser or mail handler; any
+/// scheme but http, https and mailto is ignored.
+void openExternally(const QUrl &url);
+
 /// One message's HTML in a locked-down QtWebEngine view.
 ///
 /// Mail is served from the kstream-mail: scheme with a strict
 /// Content-Security-Policy, scripts are off, every request for anything
 /// outside that scheme is blocked, and clicked links open in the system
-/// browser instead of navigating. Remote images load only when asked for,
+/// browser instead of navigating. A reply's quoted history starts folded
+/// behind a toggle, which works without scripts. Remote images load only when asked for,
 /// and only over https. The view is exactly as tall as the
 /// message, so the conversation around it does the scrolling.
 class MailView : public QWebEngineView
