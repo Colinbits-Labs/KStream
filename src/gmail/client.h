@@ -131,9 +131,11 @@ public:
     /// Gmail's thread counts for one label.
     [[nodiscard]] QCoro::Task<Result<Mail::LabelCounts>> labelCounts(QString id);
     /// Threads carrying every label in @p labelIds, newest first; no labels
-    /// means All Mail. Spam and trash are only included when asked for by
-    /// label. An empty @p pageToken asks for the first page.
-    [[nodiscard]] QCoro::Task<Result<ThreadPage>> threads(QStringList labelIds, QString pageToken, int maxResults);
+    /// means All Mail. A non-empty @p search, in the syntax of Gmail's search
+    /// box (`from:`, `has:attachment`, `label:`), narrows them further. Spam
+    /// and trash are only included when asked for by label. An empty
+    /// @p pageToken asks for the first page.
+    [[nodiscard]] QCoro::Task<Result<ThreadPage>> threads(QStringList labelIds, QString search, QString pageToken, int maxResults);
     /// One thread with its messages' labels and headers but no bodies, as the
     /// raw Thread resource (see parse.h).
     [[nodiscard]] QCoro::Task<Result<QJsonObject>> thread(QString id);

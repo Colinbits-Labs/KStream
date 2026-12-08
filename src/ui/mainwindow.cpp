@@ -167,6 +167,12 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     }
 
     connect(m_sidebar, &Sidebar::mailboxSelected, this, [this](const Mail::MailboxQuery &query, const QString &title) {
+        // Picking a mailbox leaves the search, as in Gmail.
+        if (!m_searchQuery.isEmpty()) {
+            m_searchQuery.clear();
+            m_filter->setSearchResults(std::nullopt);
+            m_search->clear();
+        }
         m_filter->setQuery(query);
         m_mailboxTitle = title;
         setCaption(title);
@@ -175,7 +181,7 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
         updatePlaceholder();
         updatePaging();
         if (isOnline()) {
-            QCoro::connect(loadMailbox(query.requiredLabels, title, Load::Newest), this, [] { });
+            QCoro::connect(loadMailbox({.labelIds = query.requiredLabels, .search = {}}, title, Load::Newest), this, [] { });
         }
     });
     connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
@@ -209,13 +215,28 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
             menu->exec(m_list->viewport()->mapToGlobal(pos));
         }
     });
+    // The demo filters what it has as you type. Gmail searches on Enter, as
+    // its web app does: every search costs quota, so not per keystroke.
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
-        m_filter->setSearchText(text);
-        updatePlaceholder();
+        m_clearSearch->setEnabled(!text.isEmpty());
+        if (!m_account) {
+            m_filter->setSearchText(text);
+            updatePlaceholder();
+            return;
+        }
+        if (text.trimmed().isEmpty()) {
+            clearSearch();
+        }
     });
-    connect(m_search, &QLineEdit::returnPressed, m_list, qOverload<>(&QWidget::setFocus));
+    connect(m_search, &QLineEdit::returnPressed, this, [this] {
+        const QString query = m_search->text().trimmed();
+        if (isOnline() && !query.isEmpty()) {
+            search(query);
+        }
+        m_list->setFocus();
+    });
     connect(m_filter, &ThreadFilterModel::moreRequested, this, [this] {
-        QCoro::connect(loadMailbox(m_filter->query().requiredLabels, m_mailboxTitle, Load::More), this, [] { });
+        QCoro::connect(loadMailbox(currentListing(), m_mailboxTitle, Load::More), this, [] { });
     });
     connect(m_welcome, &WelcomePage::signInRequested, this, [this] {
         QCoro::connect(signIn(), this, [] { });
@@ -308,14 +329,15 @@ QCoro::Task<> MainWindow::openAccount(Gmail::Profile profile)
     co_await loadCounts();
 }
 
-QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load load)
+QCoro::Task<> MainWindow::loadMailbox(Listing listing, QString title, Load load)
 {
     const ActivityGuard busy =
-        startActivity(load == Load::More ? i18nc("@info:status", "Loading more of %1…", title) : i18nc("@info:status", "Loading %1…", title), labelIds);
+        startActivity(load == Load::More ? i18nc("@info:status", "Loading more of %1…", title) : i18nc("@info:status", "Loading %1…", title), listing);
     const QString email = m_account->email();
-    const QString pageToken = load == Load::More ? m_pageTokens.value(labelIds) : QString();
+    const QString pageToken = load == Load::More ? m_pageTokens.value(listing) : QString();
     const QSet<QString> loaded = load == Load::Reload ? QSet<QString>{} : m_threads->threadIds();
-    const Gmail::Result<Sync::ThreadPage> page = co_await Sync::threadPage(m_account->client(), labelIds, pageToken, MailboxPageSize, loaded);
+    const Gmail::Result<Sync::ThreadPage> page =
+        co_await Sync::threadPage(m_account->client(), listing.labelIds, listing.search, pageToken, MailboxPageSize, loaded);
     // The user may have signed out while the threads were downloading.
     if (m_account->email() != email) {
         co_return;
@@ -324,7 +346,7 @@ QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load 
         // Without this the view, still near the end, would ask again at once
         // and retry in a tight loop. Refresh or reopening the mailbox resumes.
         if (load == Load::More) {
-            m_pageTokens.remove(labelIds);
+            m_pageTokens.remove(listing);
         }
         const Gmail::Error &error = page.error();
         m_banner->showWarning(MailboxBanner::Source::Mailbox,
@@ -334,11 +356,61 @@ QCoro::Task<> MainWindow::loadMailbox(QStringList labelIds, QString title, Load 
         co_return;
     }
     m_banner->clearWarning(MailboxBanner::Source::Mailbox);
+    // Results of a search the user has since replaced are only loaded threads.
+    if (!listing.search.isEmpty() && listing == currentListing()) {
+        if (load == Load::More) {
+            m_filter->addSearchResults(page->threadIds);
+        } else {
+            m_filter->setSearchResults(QSet<QString>(page->threadIds.cbegin(), page->threadIds.cend()));
+        }
+    }
     m_threads->mergeThreads(page->threads);
     // Coming back to a mailbox lists its newest page again, but scrolling
     // carries on from the deepest page loaded so far.
-    if (load != Load::Newest || !m_pageTokens.contains(labelIds)) {
-        m_pageTokens.insert(labelIds, page->nextPageToken);
+    if (load != Load::Newest || !m_pageTokens.contains(listing)) {
+        m_pageTokens.insert(listing, page->nextPageToken);
+    }
+}
+
+MainWindow::Listing MainWindow::currentListing() const
+{
+    // A search covers all mail, whichever mailbox it started from.
+    if (!m_searchQuery.isEmpty()) {
+        return {.labelIds = {}, .search = m_searchQuery};
+    }
+    return {.labelIds = m_filter->query().requiredLabels, .search = {}};
+}
+
+void MainWindow::search(const QString &query)
+{
+    if (m_searchQuery.isEmpty()) {
+        m_searchedMailbox = m_sidebar->currentIndex();
+        m_searchedThread = m_reader->threadId();
+    }
+    m_searchQuery = query;
+    // Results are not a mailbox, and a mailbox that stayed selected could not
+    // be clicked to return to it.
+    m_sidebar->setCurrentIndex({});
+    m_mailboxTitle = i18nc("@title:window", "Search Results");
+    setCaption(m_mailboxTitle);
+    // Results are the ids of the pages loaded, so they start from the first.
+    m_pageTokens.remove(currentListing());
+    m_filter->setSearchResults(QSet<QString>{});
+    QCoro::connect(loadMailbox(currentListing(), m_mailboxTitle, Load::Newest), this, [] { });
+}
+
+void MainWindow::clearSearch()
+{
+    if (m_searchQuery.isEmpty()) {
+        return;
+    }
+    const QString thread = m_searchedThread;
+    // Through the sidebar, which leaves the search and reloads the mailbox.
+    m_sidebar->setCurrentIndex(m_searchedMailbox);
+    const QModelIndex row = m_filter->mapFromSource(m_threads->indexOf(thread));
+    if (row.isValid()) {
+        m_list->setCurrentIndex(row);
+        m_list->scrollTo(row);
     }
 }
 
@@ -401,7 +473,7 @@ void MainWindow::refresh()
     // The banner stays until the retried download succeeds, so a retry that
     // fails again does not slide it out and back in.
     m_pageTokens.clear();
-    QCoro::connect(loadMailbox(m_filter->query().requiredLabels, m_mailboxTitle, Load::Reload), this, [] { });
+    QCoro::connect(loadMailbox(currentListing(), m_mailboxTitle, Load::Reload), this, [] { });
     QCoro::connect(loadCounts(), this, [] { });
 }
 
@@ -423,7 +495,7 @@ QCoro::Task<> MainWindow::poll()
     // A page downloaded before a change but merged after this poll would
     // undo it, so wait for loads to finish; the next poll catches up.
     const bool loading = std::ranges::any_of(m_activities, [](const Activity &activity) {
-        return activity.mailbox.has_value();
+        return activity.listing.has_value();
     });
     // Likewise, history read before Gmail applied a label edit would undo
     // the edit in the window. Skipping the poll replays that history later,
@@ -434,7 +506,15 @@ QCoro::Task<> MainWindow::poll()
     const QString email = m_account->email();
     const QString start = m_historyId;
     const quint64 editsSent = m_editsSent;
-    Gmail::Result<Sync::HistoryUpdate> update = co_await Sync::changesSince(m_account->client(), start, m_threads->messageIds(), m_pageTokens.keys());
+    // History cannot tell whether new mail matches a search, so only
+    // mailboxes bring in threads that are not loaded.
+    QList<QStringList> mailboxes;
+    for (auto it = m_pageTokens.cbegin(); it != m_pageTokens.cend(); ++it) {
+        if (it.key().search.isEmpty()) {
+            mailboxes.append(it.key().labelIds);
+        }
+    }
+    Gmail::Result<Sync::HistoryUpdate> update = co_await Sync::changesSince(m_account->client(), start, m_threads->messageIds(), mailboxes);
     if (m_account->email() != email || m_historyId != start || m_editsSent != editsSent) {
         co_return;
     }
@@ -527,10 +607,10 @@ bool MainWindow::isOnline() const
     return m_account && m_account->hasSavedSession() && m_pages->currentWidget() == m_mailbox;
 }
 
-MainWindow::ActivityGuard MainWindow::startActivity(const QString &description, std::optional<QStringList> mailbox)
+MainWindow::ActivityGuard MainWindow::startActivity(const QString &description, std::optional<Listing> listing)
 {
     const quint64 id = m_nextActivityId++;
-    m_activities.append({.id = id, .description = description, .mailbox = std::move(mailbox)});
+    m_activities.append({.id = id, .description = description, .listing = std::move(listing)});
     updateActivity();
     // The guard can outlive the window when a coroutine finishes after it closed.
     return ActivityGuard([self = QPointer(this), id] {
@@ -565,15 +645,15 @@ void MainWindow::updateActivity()
 
 bool MainWindow::isLoadingCurrentMailbox() const
 {
-    const QStringList current = m_filter->query().requiredLabels;
+    const Listing current = currentListing();
     return std::ranges::any_of(m_activities, [&](const Activity &activity) {
-        return activity.mailbox == current;
+        return activity.listing == current;
     });
 }
 
 void MainWindow::updatePaging()
 {
-    const bool more = isOnline() && !isLoadingCurrentMailbox() && !m_pageTokens.value(m_filter->query().requiredLabels).isEmpty();
+    const bool more = isOnline() && !isLoadingCurrentMailbox() && !m_pageTokens.value(currentListing()).isEmpty();
     if (more == m_filter->canFetchMore({})) {
         return;
     }
@@ -587,10 +667,12 @@ void MainWindow::updatePaging()
 
 void MainWindow::updatePlaceholder()
 {
+    // Typing only filters the demo; with Gmail, what was last searched for.
+    const QString search = m_account ? m_searchQuery : m_search->text().trimmed();
     if (isLoadingCurrentMailbox()) {
         m_list->setPlaceholderText(i18nc("@info:placeholder", "Loading conversations…"));
-    } else if (!m_search->text().trimmed().isEmpty()) {
-        m_list->setPlaceholderText(i18nc("@info:placeholder", "No conversations match “%1”", m_search->text().trimmed()));
+    } else if (!search.isEmpty()) {
+        m_list->setPlaceholderText(i18nc("@info:placeholder", "No conversations match “%1”", search));
     } else {
         m_list->setPlaceholderText(i18nc("@info:placeholder", "No conversations in %1", m_mailboxTitle));
     }
@@ -718,6 +800,10 @@ void MainWindow::setupActions()
     };
     KStandardAction::find(this, focusSearch, ac);
     connect(add(u"focus_search"_s, i18nc("@action", "Search Mail"), u"search"_s, {Qt::Key_Slash}), &QAction::triggered, this, focusSearch);
+    // Enabled only while there is something to clear, so Escape is free otherwise.
+    m_clearSearch = add(u"clear_search"_s, i18nc("@action", "Clear Search"), u"edit-clear"_s, {Qt::Key_Escape});
+    m_clearSearch->setEnabled(false);
+    connect(m_clearSearch, &QAction::triggered, m_search, &QLineEdit::clear);
 
     KStandardAction::selectAll(m_list, &QAbstractItemView::selectAll, ac);
     KStandardAction::quit(this, &QWidget::close, ac);

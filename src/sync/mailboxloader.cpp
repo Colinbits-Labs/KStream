@@ -73,9 +73,10 @@ QCoro::Task<Gmail::Result<QList<Mail::Thread>>> threads(Gmail::Client client, QS
     co_return result;
 }
 
-QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringList labelIds, QString pageToken, int count, QSet<QString> loaded)
+QCoro::Task<Gmail::Result<ThreadPage>>
+threadPage(Gmail::Client client, QStringList labelIds, QString search, QString pageToken, int count, QSet<QString> loaded)
 {
-    const Gmail::Result<Gmail::ThreadPage> page = co_await client.threads(labelIds, pageToken, count);
+    const Gmail::Result<Gmail::ThreadPage> page = co_await client.threads(labelIds, search, pageToken, count);
     if (!page) {
         co_return std::unexpected(page.error());
     }
@@ -87,7 +88,7 @@ QCoro::Task<Gmail::Result<ThreadPage>> threadPage(Gmail::Client client, QStringL
     if (!fetched) {
         co_return std::unexpected(fetched.error());
     }
-    co_return ThreadPage{.threads = std::move(*fetched), .nextPageToken = page->nextPageToken};
+    co_return ThreadPage{.threadIds = page->threadIds, .threads = std::move(*fetched), .nextPageToken = page->nextPageToken};
 }
 
 QCoro::Task<Gmail::Result<QHash<QString, Mail::LabelCounts>>> labelCounts(Gmail::Client client, QStringList labelIds)

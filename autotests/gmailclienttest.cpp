@@ -91,7 +91,7 @@ private Q_SLOTS:
     void threadsFollowsPageTokens()
     {
         auto c = client();
-        const auto first = QCoro::waitFor(c.threads({u"INBOX"_s}, {}, 2));
+        const auto first = QCoro::waitFor(c.threads({u"INBOX"_s}, {}, {}, 2));
         QVERIFY(first.has_value());
         QCOMPARE(first->threadIds, (QStringList{u"18c0ffee0000a001"_s, u"18c0ffee0000a000"_s}));
         QCOMPARE(first->nextPageToken, u"page-2"_s);
@@ -100,7 +100,7 @@ private Q_SLOTS:
         QVERIFY(!m_gmail.queries.at(0).hasQueryItem(u"pageToken"_s));
         QVERIFY(!m_gmail.queries.at(0).hasQueryItem(u"includeSpamTrash"_s));
 
-        const auto second = QCoro::waitFor(c.threads({u"INBOX"_s}, first->nextPageToken, 2));
+        const auto second = QCoro::waitFor(c.threads({u"INBOX"_s}, {}, first->nextPageToken, 2));
         QVERIFY(second.has_value());
         QCOMPARE(second->threadIds, QStringList{u"18c0ffee00009fff"_s});
         QVERIFY(second->nextPageToken.isEmpty());
@@ -109,17 +109,17 @@ private Q_SLOTS:
     void threadsAsksForEveryLabel()
     {
         auto c = client();
-        QVERIFY(QCoro::waitFor(c.threads({u"INBOX"_s, u"CATEGORY_SOCIAL"_s}, {}, 25)).has_value());
+        QVERIFY(QCoro::waitFor(c.threads({u"INBOX"_s, u"CATEGORY_SOCIAL"_s}, {}, {}, 25)).has_value());
         QCOMPARE(m_gmail.queries.at(0).allQueryItemValues(u"labelIds"_s), (QStringList{u"INBOX"_s, u"CATEGORY_SOCIAL"_s}));
 
-        QVERIFY(QCoro::waitFor(c.threads({}, {}, 25)).has_value());
+        QVERIFY(QCoro::waitFor(c.threads({}, {}, {}, 25)).has_value());
         QVERIFY(!m_gmail.queries.at(1).hasQueryItem(u"labelIds"_s));
     }
 
     void threadsIncludesSpamAndTrashWhenAskedFor()
     {
         auto c = client();
-        QVERIFY(QCoro::waitFor(c.threads({u"TRASH"_s}, {}, 25)).has_value());
+        QVERIFY(QCoro::waitFor(c.threads({u"TRASH"_s}, {}, {}, 25)).has_value());
         QCOMPARE(m_gmail.queries.at(0).queryItemValue(u"includeSpamTrash"_s), u"true"_s);
     }
 

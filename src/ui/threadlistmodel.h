@@ -9,6 +9,8 @@
 #include <QAbstractListModel>
 #include <QSortFilterProxyModel>
 
+#include <optional>
+
 namespace KStream::Ui
 {
 
@@ -100,7 +102,8 @@ private:
     quint64 m_nextEditId = 0;
 };
 
-/// The threads of one mailbox, newest first, narrowed further by the search field.
+/// The threads of one mailbox, newest first, narrowed further by the search
+/// field; or the results of a Gmail search instead.
 ///
 /// Views page through the mailbox with Qt's canFetchMore()/fetchMore(); the
 /// model only relays the request as moreRequested(), so it does no network I/O.
@@ -113,7 +116,15 @@ public:
 
     void setQuery(const Mail::MailboxQuery &query);
     [[nodiscard]] const Mail::MailboxQuery &query() const;
+    /// Narrows the mailbox to threads whose subject, snippet or senders
+    /// contain @p text, for the demo mailbox, which has no Gmail to search.
     void setSearchText(const QString &text);
+    /// Shows only the threads with @p threadIds, whatever their mailbox: the
+    /// results of a Gmail search, which only Gmail can evaluate. std::nullopt
+    /// shows the mailbox again.
+    void setSearchResults(std::optional<QSet<QString>> threadIds);
+    /// Adds a further page of search results, which start empty if none are shown.
+    void addSearchResults(const QStringList &threadIds);
 
     [[nodiscard]] QString threadId(const QModelIndex &proxyIndex) const;
 
@@ -133,6 +144,7 @@ private:
     ThreadListModel *m_threads;
     Mail::MailboxQuery m_query;
     QString m_search;
+    std::optional<QSet<QString>> m_results;
     bool m_canFetchMore = false;
 };
 

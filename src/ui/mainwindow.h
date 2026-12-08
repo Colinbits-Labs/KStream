@@ -11,6 +11,7 @@
 
 #include <QCoroTask>
 #include <QDateTime>
+#include <QPersistentModelIndex>
 #include <QScopeGuard>
 
 #include <functional>
@@ -76,18 +77,31 @@ protected:
     bool queryClose() override;
 
 private:
+    /// What the thread list loads from Gmail: a mailbox, or a search.
+    struct Listing {
+        QStringList labelIds;
+        /// A query in Gmail's search syntax; empty for a mailbox.
+        QString search;
+
+        bool operator==(const Listing &) const = default;
+        friend size_t qHash(const Listing &listing, size_t seed = 0)
+        {
+            return qHashMulti(seed, listing.labelIds, listing.search);
+        }
+    };
+
     /// Work in progress against Gmail, shown in the sidebar footer.
     struct Activity {
         quint64 id;
         QString description;
-        /// The mailbox being loaded, if that is what this activity does.
-        std::optional<QStringList> mailbox;
+        /// The mailbox or search being loaded, if that is what this activity does.
+        std::optional<Listing> listing;
     };
     using ActivityGuard = QScopeGuard<std::function<void()>>;
 
     /// Shows @p description in the activity footer until the returned guard is
     /// destroyed, which a coroutine's early co_return also does.
-    [[nodiscard]] ActivityGuard startActivity(const QString &description, std::optional<QStringList> mailbox = {});
+    [[nodiscard]] ActivityGuard startActivity(const QString &description, std::optional<Listing> listing = {});
     void updateActivity();
     /// Says why the thread list is empty: loading, empty mailbox or no search hits.
     void updatePlaceholder();
@@ -113,12 +127,19 @@ private:
         /// The page after the last one loaded.
         More,
     };
-    /// Fetches a page of the mailbox with @p labelIds into the model.
-    QCoro::Task<> loadMailbox(QStringList labelIds, QString title, Load load);
-    /// Lets the list ask for the next page when the current mailbox has one
+    /// Fetches a page of @p listing into the model.
+    QCoro::Task<> loadMailbox(Listing listing, QString title, Load load);
+    /// The mailbox or search the thread list shows.
+    [[nodiscard]] Listing currentListing() const;
+    /// Lets the list ask for the next page when the current listing has one
     /// that is not already loading.
     void updatePaging();
     [[nodiscard]] bool isLoadingCurrentMailbox() const;
+    /// Shows the threads in all mail that Gmail finds for @p query, in place
+    /// of the mailbox.
+    void search(const QString &query);
+    /// Returns from a search to the mailbox and conversation shown before it.
+    void clearSearch();
     /// Downloads a message's body into the reader.
     QCoro::Task<> loadBody(QString messageId);
     QCoro::Task<> loadAttachment(QString messageId, QString attachmentId, QPointer<Gmail::Transfer> transfer);
@@ -159,14 +180,20 @@ private:
     KToggleAction *m_star = nullptr;
     QAction *m_signOut = nullptr;
     QAction *m_refresh = nullptr;
+    QAction *m_clearSearch = nullptr;
     QList<Activity> m_activities;
     quint64 m_nextActivityId = 0;
     /// When the last activity finished; invalid until something has loaded.
     QDateTime m_lastUpdated;
     QString m_mailboxTitle;
-    /// Where each mailbox's next page starts, by its label ids; empty once
-    /// Gmail has no more, missing until its first page has loaded.
-    QHash<QStringList, QString> m_pageTokens;
+    /// Where each mailbox's or search's next page starts; empty once Gmail
+    /// has no more, missing until its first page has loaded.
+    QHash<Listing, QString> m_pageTokens;
+    /// The Gmail search shown instead of a mailbox; empty when there is none.
+    QString m_searchQuery;
+    /// The sidebar mailbox and the conversation open when the search started.
+    QPersistentModelIndex m_searchedMailbox;
+    QString m_searchedThread;
     /// Where the next live update starts; empty when signed out.
     QString m_historyId;
     QTimer *m_pollTimer;
