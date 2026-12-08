@@ -18,7 +18,7 @@ Early development, usable for reading mail. With a Gmail account, KStream:
   images only when you allow them for a message, a sender or all mail;
 - lists attachments and downloads one only when you open or save it;
 - archives, trashes, reports spam, stars and marks read or unread in Gmail, at once in the window and undone
-  with a warning if Gmail refuses;
+  with a warning if Gmail refuses; a two-finger swipe on a thread archives it (right) or trashes it (left);
 - searches all your mail on Gmail when you press Enter, with Gmail's operators (`from:`, `has:attachment`, `label:`
   and the rest); Escape returns to the mailbox you were in.
 

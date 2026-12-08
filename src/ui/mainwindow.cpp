@@ -749,8 +749,28 @@ void MainWindow::setupActions()
         m_selectionActions.append(action);
         return action;
     };
-    onSelection(u"archive"_s, i18nc("@action", "Archive"), u"archive-insert"_s, {Qt::Key_E, Qt::Key_Y}, {}, {L::Inbox});
-    onSelection(u"trash"_s, i18nc("@action", "Move to Trash"), u"edit-delete"_s, {Qt::Key_NumberSign, Qt::Key_Delete}, {L::Trash}, {L::Inbox});
+    const QStringList trashAdd{L::Trash};
+    const QStringList leaveInbox{L::Inbox};
+    QAction *archive = onSelection(u"archive"_s, i18nc("@action", "Archive"), u"archive-insert"_s, {Qt::Key_E, Qt::Key_Y}, {}, leaveInbox);
+    QAction *trash = onSelection(u"trash"_s, i18nc("@action", "Move to Trash"), u"edit-delete"_s, {Qt::Key_NumberSign, Qt::Key_Delete}, trashAdd, leaveInbox);
+    // As in Mimestream and Apple Mail.
+    m_list->setSwipeAction(ThreadListView::SwipeDirection::Right, {.action = archive, .background = KColorScheme::PositiveBackground});
+    m_list->setSwipeAction(ThreadListView::SwipeDirection::Left, {.action = trash, .background = KColorScheme::NegativeBackground});
+    connect(m_list,
+            &ThreadListView::swiped,
+            this,
+            [this, archive, trash, trashAdd, leaveInbox](const QModelIndex &index, ThreadListView::SwipeDirection direction) {
+                const bool toArchive = direction == ThreadListView::SwipeDirection::Right;
+                // The open thread goes as it would from the keyboard, and the next
+                // one opens in its place.
+                if (m_list->selectionModel()->selectedRows() == QModelIndexList{index}) {
+                    (toArchive ? archive : trash)->trigger();
+                    return;
+                }
+                // Any other row goes without being opened, so it is not marked read
+                // and what the user is reading stays put.
+                modifyThreads({m_filter->threadId(index)}, toArchive ? QStringList{} : trashAdd, leaveInbox);
+            });
     onSelection(u"spam"_s, i18nc("@action", "Report Spam"), u"mail-mark-junk"_s, {Qt::Key_Exclam}, {L::Spam}, {L::Inbox});
     onSelection(u"mark_read"_s, i18nc("@action", "Mark as Read"), u"mail-mark-read"_s, {Qt::SHIFT | Qt::Key_I}, {}, {L::Unread});
     onSelection(u"mark_unread"_s, i18nc("@action", "Mark as Unread"), u"mail-mark-unread"_s, {Qt::SHIFT | Qt::Key_U}, {L::Unread}, {});

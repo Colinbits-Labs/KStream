@@ -5,8 +5,10 @@
 
 #include "threadlistmodel.h"
 
+#include <KColorScheme>
 #include <KLocalizedString>
 
+#include <QAction>
 #include <QApplication>
 #include <QIcon>
 #include <QLocale>
@@ -55,6 +57,52 @@ QSize ThreadDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelI
 }
 
 void ThreadDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    const auto *view = qobject_cast<const ThreadListView *>(option.widget);
+    const int offset = view != nullptr ? view->swipeOffset(index) : 0;
+    if (offset == 0) {
+        paintThread(painter, option, index);
+        return;
+    }
+    paintSwipeAction(painter, option, view->swipeAction(offset > 0 ? ThreadListView::SwipeDirection::Right : ThreadListView::SwipeDirection::Left), offset);
+    painter->save();
+    painter->setClipRect(option.rect);
+    painter->translate(offset, 0);
+    // Rows are normally drawn straight on the view's background; a sliding
+    // row needs its own so the action beneath does not show through.
+    painter->fillRect(option.rect, option.palette.base());
+    paintThread(painter, option, index);
+    painter->restore();
+}
+
+void ThreadDelegate::paintSwipeAction(QPainter *painter, const QStyleOptionViewItem &option, const ThreadListView::SwipeAction &swipe, int offset)
+{
+    const auto group = option.state.testFlag(QStyle::State_Active) ? QPalette::Active : QPalette::Inactive;
+    const KColorScheme scheme(group, KColorScheme::View);
+    const QRect revealed = offset > 0 ? QRect(option.rect.left(), option.rect.top(), offset, option.rect.height())
+                                      : QRect(option.rect.right() + offset + 1, option.rect.top(), -offset, option.rect.height());
+    painter->save();
+    painter->setClipRect(revealed);
+    painter->fillRect(revealed, scheme.background(swipe.background));
+    if (swipe.action) {
+        const Metrics m = metricsFor(option.font);
+        QFont bold = option.font;
+        bold.setWeight(QFont::DemiBold);
+        painter->setFont(bold);
+        painter->setPen(scheme.foreground(KColorScheme::NormalText).color());
+        const QString label = swipe.action->iconText();
+        const int iconSize = m.lineHeight;
+        const int width = iconSize + m.spacing + painter->fontMetrics().horizontalAdvance(label);
+        // Pinned to the edge the row left, so it is the first thing uncovered.
+        const int left = offset > 0 ? option.rect.left() + m.margin : option.rect.right() - m.margin - width;
+        const int top = option.rect.center().y() - (iconSize / 2);
+        swipe.action->icon().paint(painter, QRect(left, top, iconSize, iconSize));
+        painter->drawText(QRect(left + iconSize + m.spacing, top, width - iconSize - m.spacing, iconSize), Qt::AlignLeft | Qt::AlignVCenter, label);
+    }
+    painter->restore();
+}
+
+void ThreadDelegate::paintThread(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     QStyleOptionViewItem opt = option;
     initStyleOption(&opt, index);
