@@ -163,8 +163,9 @@ public:
     [[nodiscard]] QCoro::Task<Result<void>> modifyMessages(QStringList ids, QStringList add, QStringList remove);
 
     /// Sends @p mime, a complete RFC 5322 message, from the signed-in user
-    /// (messages.send). Gmail files a copy under SENT.
-    [[nodiscard]] QCoro::Task<Result<SentMessage>> sendMessage(QByteArray mime);
+    /// (messages.send). Gmail files a copy under SENT, in thread @p threadId
+    /// if given and the message's subject and References match it.
+    [[nodiscard]] QCoro::Task<Result<SentMessage>> sendMessage(QByteArray mime, QString threadId);
 
 private:
     /// get() and post() in one, so both share pacing, token refresh and

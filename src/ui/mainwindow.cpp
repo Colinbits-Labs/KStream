@@ -8,6 +8,7 @@
 #include "gmail/account.h"
 #include "gmail/parse.h"
 #include "mail/labels.h"
+#include "mail/reply.h"
 #include "mailboxbanner.h"
 #include "newmailnotifier.h"
 #include "readerview.h"
@@ -265,6 +266,7 @@ void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &l
     m_threads->setThreads(std::move(threads));
     m_reader->setLabelNames(readerLabelNames(labels));
     m_reader->clear();
+    m_address = account;
     m_sidebar->setAccount(account, labels);
     m_pages->setCurrentWidget(m_mailbox);
     m_sidebar->select(Sidebar::Mailbox::Inbox);
@@ -728,9 +730,16 @@ void MainWindow::setupActions()
     // Defaults follow Gmail's keyboard shortcuts.
     m_compose = add(u"compose"_s, i18nc("@action", "New Message"), u"mail-message-new"_s, {Qt::Key_C, Qt::CTRL | Qt::Key_N});
     connect(m_compose, &QAction::triggered, this, &MainWindow::compose);
-    planned(add(u"reply"_s, i18nc("@action", "Reply"), u"mail-reply-sender"_s, {Qt::Key_R}));
-    planned(add(u"reply_all"_s, i18nc("@action", "Reply All"), u"mail-reply-all"_s, {Qt::Key_A}));
-    planned(add(u"forward"_s, i18nc("@action", "Forward"), u"mail-forward"_s, {Qt::Key_F}));
+    const auto respondWith = [&](const QString &name, const QString &text, const QString &icon, Qt::Key key, Mail::Response response) {
+        QAction *action = add(name, text, icon, {key});
+        connect(action, &QAction::triggered, this, [this, response] {
+            QCoro::connect(respond(response), this, [] { });
+        });
+        m_responseActions.append(action);
+    };
+    respondWith(u"reply"_s, i18nc("@action", "Reply"), u"mail-reply-sender"_s, Qt::Key_R, Mail::Response::Reply);
+    respondWith(u"reply_all"_s, i18nc("@action", "Reply All"), u"mail-reply-all"_s, Qt::Key_A, Mail::Response::ReplyAll);
+    respondWith(u"forward"_s, i18nc("@action", "Forward"), u"mail-forward"_s, Qt::Key_F, Mail::Response::Forward);
     planned(add(u"label_as"_s, i18nc("@action", "Label As…"), u"tag"_s, {Qt::Key_L}));
     planned(add(u"move_to"_s, i18nc("@action", "Move To…"), u"go-jump"_s, {Qt::Key_V}));
     planned(add(u"snooze"_s, i18nc("@action", "Snooze…"), u"chronometer"_s, {Qt::Key_B}));
@@ -871,12 +880,15 @@ void MainWindow::updateActions()
     for (QAction *action : std::as_const(m_selectionActions)) {
         action->setEnabled(!ids.isEmpty());
     }
+    for (QAction *action : std::as_const(m_responseActions)) {
+        action->setEnabled(ids.size() == 1);
+    }
     m_star->setChecked(!ids.isEmpty() && std::ranges::all_of(ids, [this](const QString &id) {
         return m_threads->find(id)->hasLabel(L::Starred);
     }));
 }
 
-void MainWindow::compose()
+ComposerWindow *MainWindow::openComposer()
 {
     // A plain lambda forwarding to the member coroutine: a capturing
     // coroutine lambda would dangle once std::function copies it.
@@ -886,16 +898,73 @@ void MainWindow::compose()
         },
         this);
     composer->show();
+    return composer;
+}
+
+void MainWindow::compose()
+{
+    openComposer();
+}
+
+QCoro::Task<> MainWindow::respond(Mail::Response response)
+{
+    const QStringList ids = selectedThreadIds();
+    if (ids.size() != 1) {
+        co_return;
+    }
+    // A copy: the model may change while the body downloads.
+    const Mail::Thread thread = *m_threads->find(ids.constFirst());
+    const Mail::Message *found = Mail::respondedMessage(thread);
+    if (!found) {
+        co_return;
+    }
+    const Mail::Message original = *found;
+
+    QStringList problems;
+    Mail::Body body = original.body.value_or(Mail::Body{});
+    QList<Mail::OutgoingAttachment> attachments;
+    if (m_account) {
+        const ActivityGuard activity = startActivity(i18nc("@info:status", "Loading the message…"));
+        if (!original.body) {
+            const Gmail::Result<QJsonObject> message = co_await m_account->client().message(original.id);
+            if (message) {
+                body = Gmail::parseBody(*message);
+            } else {
+                problems.append(i18nc("@info", "The original text could not be loaded: %1", message.error().message));
+            }
+        }
+        if (response == Mail::Response::Forward) {
+            for (const auto &attachment : std::as_const(body.attachments)) {
+                const Gmail::Result<QByteArray> data = co_await m_account->client().attachment(original.id, attachment.id, {});
+                if (!data) {
+                    problems.append(i18nc("@info", "“%1” could not be attached: %2", attachment.name, data.error().message));
+                    continue;
+                }
+                attachments.append({.name = attachment.name, .mimeType = attachment.mimeType, .data = *data});
+            }
+        }
+    } else if (response == Mail::Response::Forward && !body.attachments.isEmpty()) {
+        problems.append(i18nc("@info", "The demo mailbox has no attachment contents to forward."));
+    }
+
+    Mail::OutgoingMessage message = Mail::respond(thread, original, body, response, {m_address});
+    message.attachments = std::move(attachments);
+    ComposerWindow *composer = openComposer();
+    composer->setMessage(message);
+    if (!problems.isEmpty()) {
+        composer->showWarning(problems.join(u'\n'));
+    }
 }
 
 QCoro::Task<Gmail::Result<void>> MainWindow::sendMessage(Mail::OutgoingMessage message)
 {
     if (!m_account) {
-        m_threads->mergeThreads({Demo::sentThread(message, QDateTime::currentDateTime())});
+        const Mail::Thread *thread = m_threads->find(message.threadId);
+        m_threads->mergeThreads({Demo::withSent(thread ? *thread : Mail::Thread{}, message, QDateTime::currentDateTime())});
         co_return {};
     }
     const ActivityGuard activity = startActivity(i18nc("@info:status", "Sending message…"));
-    const Gmail::Result<Gmail::SentMessage> sent = co_await m_account->client().sendMessage(Mail::toMime(message));
+    const Gmail::Result<Gmail::SentMessage> sent = co_await m_account->client().sendMessage(Mail::toMime(message), message.threadId);
     if (!sent) {
         co_return std::unexpected(sent.error());
     }

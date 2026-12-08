@@ -24,6 +24,10 @@ private:
             .subject = u"Grüße aus dem Labor"_s,
             .text = u"Hallo Zoë,\nbis bald."_s,
             .html = {},
+            .attachments = {},
+            .threadId = {},
+            .inReplyTo = {},
+            .references = {},
         };
     }
 
@@ -37,6 +41,16 @@ private Q_SLOTS:
         QCOMPARE(contacts->at(0).address, u"ada@example.com"_s);
         QCOMPARE(contacts->at(1).name, QString());
         QCOMPARE(contacts->at(1).address, u"bob@example.org"_s);
+    }
+
+    void formattedAddressesParseBack()
+    {
+        const QList<Mail::Contact> contacts{{.name = u"Lovelace, Ada"_s, .address = u"ada@example.com"_s}, {.name = {}, .address = u"bob@example.org"_s}};
+        const QString text = Mail::formatAddresses(contacts);
+        QCOMPARE(text, u"\"Lovelace, Ada\" <ada@example.com>, bob@example.org"_s);
+        const auto parsed = Mail::parseAddresses(text);
+        QCOMPARE(parsed->size(), 2);
+        QCOMPARE(parsed->at(0).name, u"Lovelace, Ada"_s);
     }
 
     void rejectsWhatIsNotAnAddress()
@@ -64,6 +78,31 @@ private Q_SLOTS:
         Mail::OutgoingMessage anonymous = message();
         anonymous.from = {};
         QVERIFY(!parseMime(Mail::toMime(anonymous))->from());
+    }
+
+    void repliesCiteWhatTheyAnswer()
+    {
+        Mail::OutgoingMessage reply = message();
+        reply.inReplyTo = u"<m2@example.org>"_s;
+        reply.references = {u"<m1@example.org>"_s, u"<m2@example.org>"_s};
+        const auto mime = parseMime(Mail::toMime(reply));
+        QCOMPARE(mime->inReplyTo()->identifiers(), QList<QByteArray>{"m2@example.org"});
+        QCOMPARE(mime->references()->identifiers(), (QList<QByteArray>{"m1@example.org", "m2@example.org"}));
+    }
+
+    void attachmentsMakeItMixed()
+    {
+        Mail::OutgoingMessage forward = message();
+        forward.html = u"<p>See attached</p>"_s;
+        forward.attachments = {{.name = u"Plän.pdf"_s, .mimeType = u"application/pdf"_s, .data = QByteArray("%PDF\x00\xff", 6)}};
+        const auto mime = parseMime(Mail::toMime(forward));
+        QCOMPARE(mime->contentType()->mimeType(), "multipart/mixed");
+        const auto parts = mime->contents();
+        QCOMPARE(parts.size(), 2);
+        QCOMPARE(parts[0]->contentType()->mimeType(), "multipart/alternative");
+        QCOMPARE(parts[1]->contentType()->mimeType(), "application/pdf");
+        QCOMPARE(parts[1]->contentDisposition()->filename(), u"Plän.pdf"_s);
+        QCOMPARE(parts[1]->decodedBody(), QByteArray("%PDF\x00\xff", 6));
     }
 
     void headersAreSevenBit()

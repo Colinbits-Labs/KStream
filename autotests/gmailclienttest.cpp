@@ -195,7 +195,7 @@ private Q_SLOTS:
     {
         auto c = client();
         const QByteArray mime = "From: ada@example.com\r\nTo: bob@example.org\r\nSubject: ??????\r\n\r\nHi\r\n";
-        const auto sent = QCoro::waitFor(c.sendMessage(mime));
+        const auto sent = QCoro::waitFor(c.sendMessage(mime, {}));
         QVERIFY(sent.has_value());
         QCOMPARE(sent->id, u"sent-1"_s);
         QCOMPARE(sent->threadId, u"sent-thread"_s);
@@ -206,6 +206,16 @@ private Q_SLOTS:
         const QString raw = m_gmail.posts.at(0).body[u"raw"_s].toString();
         QVERIFY(!raw.contains(u'/'));
         QCOMPARE(QByteArray::fromBase64(raw.toLatin1(), QByteArray::Base64UrlEncoding), mime);
+        QVERIFY(!m_gmail.posts.at(0).body.contains(u"threadId"_s));
+    }
+
+    void sendMessageNamesItsThread()
+    {
+        auto c = client();
+        const auto sent = QCoro::waitFor(c.sendMessage("Subject: Re: Lunch\r\n\r\nYes\r\n", u"t1"_s));
+        QVERIFY(sent.has_value());
+        QCOMPARE(sent->threadId, u"t1"_s);
+        QCOMPARE(m_gmail.posts.at(0).body[u"threadId"_s].toString(), u"t1"_s);
     }
 
     void modifyMessagesTakesAThousandIdsPerRequest()

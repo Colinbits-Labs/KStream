@@ -65,7 +65,7 @@ constexpr int MaxJitterMs = 1000;
 
 /// Everything list rows, the reader and replies need; the rest of the
 /// message is only fetched when it is opened.
-constexpr std::array metadataHeaders{"From", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References"};
+constexpr std::array metadataHeaders{"From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References"};
 
 QStringList strings(const QJsonValue &array)
 {
@@ -398,9 +398,12 @@ QCoro::Task<Result<void>> Client::modifyMessages(QStringList ids, QStringList ad
     co_return {};
 }
 
-QCoro::Task<Result<SentMessage>> Client::sendMessage(QByteArray mime)
+QCoro::Task<Result<SentMessage>> Client::sendMessage(QByteArray mime, QString threadId)
 {
-    const QJsonObject body{{u"raw"_s, QString::fromLatin1(mime.toBase64(QByteArray::Base64UrlEncoding))}};
+    QJsonObject body{{u"raw"_s, QString::fromLatin1(mime.toBase64(QByteArray::Base64UrlEncoding))}};
+    if (!threadId.isEmpty()) {
+        body.insert(u"threadId"_s, threadId);
+    }
     const Result<QJsonObject> json = co_await post(u"messages/send"_s, body, Cost::Send);
     if (!json) {
         co_return std::unexpected(json.error());

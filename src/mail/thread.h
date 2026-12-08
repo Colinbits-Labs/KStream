@@ -46,6 +46,13 @@ struct Message {
     QString id;
     Contact from;
     QList<Contact> to;
+    QList<Contact> cc;
+    /// Where the sender asked replies to go instead of From; usually empty.
+    QList<Contact> replyTo;
+    /// The RFC 5322 Message-ID with its angle brackets, which replies cite.
+    QString internetMessageId;
+    /// The References header's ids, oldest first, for threading replies.
+    QStringList references;
     QDateTime date;
     QString snippet;
     /// Missing until downloaded: threads load as metadata without MIME parts.

@@ -135,6 +135,10 @@ Mail::Message parseMessage(const QJsonObject &message)
         .id = message["id"_L1].toString(),
         .from = from.value(0),
         .to = contacts(header(headers, "To"_L1)),
+        .cc = contacts(header(headers, "Cc"_L1)),
+        .replyTo = contacts(header(headers, "Reply-To"_L1)),
+        .internetMessageId = header(headers, "Message-ID"_L1).trimmed(),
+        .references = header(headers, "References"_L1).split(u' ', Qt::SkipEmptyParts),
         // internalDate is when Gmail received the message, in epoch ms sent as
         // a string; Gmail sorts by it, whereas the Date header is sender-supplied.
         .date = QDateTime::fromMSecsSinceEpoch(message["internalDate"_L1].toString().toLongLong()),

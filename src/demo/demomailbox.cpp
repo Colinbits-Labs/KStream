@@ -251,10 +251,19 @@ Mailbox generate(int threadCount, const QDateTime &now)
             if (unread && m == messageCount - 1) {
                 labels.insert(L::Unread);
             }
+            const QString id = u"%1-m%2"_s.arg(thread.id).arg(m);
+            QStringList references;
+            for (const auto &earlier : std::as_const(thread.messages)) {
+                references.append(earlier.internetMessageId);
+            }
             thread.messages.append({
-                .id = u"%1-m%2"_s.arg(thread.id).arg(m),
+                .id = id,
                 .from = fromMe ? me : t.from,
                 .to = {fromMe ? t.from : me},
+                .cc = {},
+                .replyTo = {},
+                .internetMessageId = u"<%1@demo.example>"_s.arg(id),
+                .references = references,
                 .date = at,
                 .snippet = snippetOf(body),
                 .body = Mail::Body{.text = body,
@@ -269,19 +278,27 @@ Mailbox generate(int threadCount, const QDateTime &now)
     return box;
 }
 
-Mail::Thread sentThread(const Mail::OutgoingMessage &message, const QDateTime &now)
+Mail::Thread withSent(Mail::Thread thread, const Mail::OutgoingMessage &message, const QDateTime &now)
 {
     const QString id = u"demo-sent-%1"_s.arg(now.toMSecsSinceEpoch());
-    const Mail::Message sent{
+    if (thread.id.isEmpty()) {
+        thread.id = id;
+        thread.subject = message.subject;
+    }
+    thread.messages.append({
         .id = id,
         .from = {.name = i18nc("@item sender of the user's own message", "me"), .address = {}},
-        .to = message.to + message.cc + message.bcc,
+        .to = message.to,
+        .cc = message.cc,
+        .replyTo = {},
+        .internetMessageId = u"<%1@demo.example>"_s.arg(id),
+        .references = message.references,
         .date = now,
         .snippet = message.text.simplified().left(200),
         .body = Mail::Body{.text = message.text, .html = message.html, .attachments = {}},
         .labelIds = {Mail::Labels::Sent},
         .hasAttachment = false,
-    };
-    return {.id = id, .subject = message.subject, .messages = {sent}};
+    });
+    return thread;
 }
 }
