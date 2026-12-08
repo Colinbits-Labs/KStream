@@ -35,6 +35,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <memory>
@@ -126,6 +127,37 @@ private:
         QTRY_VERIFY(footer->findChild<QLabel *>()->text().startsWith(u"Updated"_s));
     }
 
+    /// Sends a touchpad scroll event over @p row, as two fingers moving by
+    /// @p fingers would. With @p natural scrolling, Plasma's touchpad default,
+    /// the deltas point the way the fingers move; without, the other way.
+    void scrollOver(int row, Qt::ScrollPhase phase, QPoint fingers = {}, bool natural = true) const
+    {
+        auto *list = m_window->threadList();
+        const QPointF pos = list->visualRect(list->model()->index(row, 0)).center();
+        const QPoint pixels = natural ? fingers : -fingers;
+        QWheelEvent event(pos, list->viewport()->mapToGlobal(pos), pixels, pixels, Qt::NoButton, Qt::NoModifier, phase, natural);
+        QApplication::sendEvent(list->viewport(), &event);
+    }
+
+    /// A whole two-finger gesture over @p row that travels @p distance in
+    /// steps, followed by the kinetic tail some platforms send after it.
+    void swipe(int row, QPoint distance, bool natural = true) const
+    {
+        constexpr int steps = 10;
+        scrollOver(row, Qt::ScrollBegin, {}, natural);
+        for (int i = 0; i < steps; ++i) {
+            scrollOver(row, Qt::ScrollUpdate, distance / steps, natural);
+        }
+        scrollOver(row, Qt::ScrollEnd, {}, natural);
+        scrollOver(row, Qt::ScrollMomentum, distance / steps, natural);
+        scrollOver(row, Qt::ScrollEnd, {}, natural);
+    }
+
+    [[nodiscard]] int listWidth() const
+    {
+        return m_window->threadList()->viewport()->width();
+    }
+
     [[nodiscard]] Ui::MailboxBanner *banner() const
     {
         return m_window->findChild<Ui::MailboxBanner *>();
@@ -207,6 +239,83 @@ private Q_SLOTS:
         QCOMPARE(postsTo(u"threads/%1/modify"_s.arg(id)), QList<QJsonObject>{labelChange({}, {L::Inbox})});
         QVERIFY(postsTo(u"messages/batchModify"_s).isEmpty());
         QVERIFY(!m_window->threads()->find(id)->hasLabel(L::Inbox));
+    }
+
+    void swipeRightArchivesWithoutOpening()
+    {
+        openSignedInAndSettle();
+        select(0);
+        settle();
+        m_gmail.posts.clear();
+        const QString open = idAt(0);
+        const QString id = idAt(1);
+        swipe(1, {listWidth() / 2, 0});
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 2);
+        settle();
+        // Only the archive: the swiped thread was never opened and marked read.
+        QCOMPARE(m_gmail.posts.size(), 1);
+        QCOMPARE(postsTo(u"threads/%1/modify"_s.arg(id)), QList<QJsonObject>{labelChange({}, {L::Inbox})});
+        QVERIFY(m_window->threads()->find(id)->hasLabel(L::Unread));
+        QCOMPARE(m_window->reader()->threadId(), open);
+        // The kinetic tail landed on the next thread without acting on it.
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 2);
+    }
+
+    void swipeLeftTrashes()
+    {
+        openSignedInAndSettle();
+        const QString id = idAt(1);
+        swipe(1, {-listWidth() / 2, 0});
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 2);
+        settle();
+        QVERIFY(postsTo(u"threads/%1/modify"_s.arg(id)).contains(labelChange({L::Trash}, {L::Inbox})));
+    }
+
+    void swipeFollowsFingersWithoutNaturalScrolling()
+    {
+        openSignedInAndSettle();
+        const QString id = idAt(1);
+        swipe(1, {listWidth() / 2, 0}, false);
+        settle();
+        QCOMPARE(postsTo(u"threads/%1/modify"_s.arg(id)), QList<QJsonObject>{labelChange({}, {L::Inbox})});
+    }
+
+    void swipingTheOpenThreadOpensTheNext()
+    {
+        openSignedInAndSettle();
+        select(1);
+        settle();
+        const QString next = idAt(2);
+        swipe(1, {listWidth() / 2, 0});
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 2);
+        QCOMPARE(m_window->reader()->threadId(), next);
+        settle();
+    }
+
+    void shortSwipeSlidesBack()
+    {
+        openSignedInAndSettle();
+        const QModelIndex row = m_window->threadList()->model()->index(1, 0);
+        scrollOver(1, Qt::ScrollBegin);
+        scrollOver(1, Qt::ScrollUpdate, {listWidth() / 5, 0});
+        QCOMPARE(m_window->threadList()->swipeOffset(row), listWidth() / 5);
+        scrollOver(1, Qt::ScrollEnd);
+        QTRY_COMPARE(m_window->threadList()->swipeOffset(row), 0);
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 3);
+        QVERIFY(m_gmail.posts.isEmpty());
+    }
+
+    void mostlyVerticalScrollIsNoSwipe()
+    {
+        openSignedInAndSettle();
+        const QModelIndex row = m_window->threadList()->model()->index(1, 0);
+        scrollOver(1, Qt::ScrollBegin);
+        scrollOver(1, Qt::ScrollUpdate, {listWidth() / 4, -listWidth() / 4});
+        scrollOver(1, Qt::ScrollUpdate, {listWidth() / 2, 0});
+        QCOMPARE(m_window->threadList()->swipeOffset(row), 0);
+        scrollOver(1, Qt::ScrollEnd);
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 3);
+        QVERIFY(m_gmail.posts.isEmpty());
     }
 
     void multiSelectionIsOneBatchModify()
