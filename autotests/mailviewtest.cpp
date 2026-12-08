@@ -278,6 +278,25 @@ private Q_SLOTS:
         QCOMPARE(Ui::hasOwnColours(html), own);
     }
 
+    void quotedHistoryUnfoldsOnClick()
+    {
+        load(
+            u"<div>Noon works.</div><div class=\"gmail_quote\"><div id=\"attribution\">On Mon, Bob wrote:</div>"
+            "<blockquote><div style='height: 600px'>Lunch?</div></blockquote></div>"_s);
+        QCOMPARE(evaluate(u"document.getElementById('attribution').offsetParent === null"_s).toBool(), true);
+        QTRY_VERIFY(m_view->height() > 0 && m_view->height() < 200);
+        click(u"kstream-quote-toggle"_s);
+        QTRY_COMPARE(evaluate(u"document.getElementById('attribution').offsetParent === null"_s).toBool(), false);
+        QTRY_VERIFY(m_view->height() > 600);
+    }
+
+    void forwardsShowWhatWasForwarded()
+    {
+        load(u"<div>FYI</div><div class=\"gmail_quote\">---------- Forwarded message ---------<div id=\"forwarded\">From: Bob</div></div>"_s);
+        QCOMPARE(evaluate(u"document.getElementById('kstream-quote') === null"_s).toBool(), true);
+        QCOMPARE(evaluate(u"document.getElementById('forwarded').offsetParent === null"_s).toBool(), false);
+    }
+
     void heightFollowsTheContent()
     {
         // Nothing shows until the message is laid out.

@@ -15,7 +15,8 @@ Early development, usable for reading mail. With a Gmail account, KStream:
   threads as you scroll;
 - picks up new mail by polling Gmail and notifies you about new Primary mail;
 - shows conversations, with HTML mail in a sandboxed view: no scripts, nothing fetched from the web, and remote
-  images only when you allow them for a message, a sender or all mail;
+  images only when you allow them for a message, a sender or all mail; plain-text mail has clickable links, and
+  the quoted history a reply ends with is folded behind a ••• button;
 - lists attachments and downloads one only when you open or save it;
 - archives, trashes, reports spam, stars and marks read or unread in Gmail, at once in the window and undone
   with a warning if Gmail refuses; a two-finger swipe on a thread archives it (right) or trashes it (left);

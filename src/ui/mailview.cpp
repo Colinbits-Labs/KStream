@@ -3,6 +3,10 @@
 
 #include "mailview.h"
 
+#include "mail/quote.h"
+
+#include <KLocalizedString>
+
 #include <QAbstractScrollArea>
 #include <QBuffer>
 #include <QContextMenuEvent>
@@ -11,6 +15,7 @@
 #include <QHash>
 #include <QMenu>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QWebEngineContextMenuRequest>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
@@ -138,13 +143,6 @@ Sandbox &sandbox()
     return instance;
 }
 
-void openExternally(const QUrl &url)
-{
-    static const QStringList schemes{u"http"_s, u"https"_s, u"mailto"_s};
-    if (schemes.contains(url.scheme())) {
-        QDesktopServices::openUrl(url);
-    }
-}
 
 /// Stands in for the window a target=_blank or middle-clicked link asks for,
 /// and hands its address to the browser instead.
@@ -199,11 +197,34 @@ protected:
     }
 };
 
+/// Folds a reply's quoted history behind a "•••" button, the way Gmail
+/// does. Scripts are off, so a hidden checkbox keeps the state and CSS
+/// hides everything after it, at its level, until it is ticked: only the
+/// quote's opening tag has to be found, not the end of it.
+QString foldQuote(const QString &html, const QPalette &palette, QString &css)
+{
+    const qsizetype start = Mail::quoteStart(html);
+    if (start < 0) {
+        return html;
+    }
+    css +=
+        u"input.kstream-quote{position:absolute;opacity:0;pointer-events:none;}"
+        "label.kstream-quote{display:inline-block;margin:.5em 0;padding:0 .6em;border-radius:.6em;cursor:pointer;user-select:none;"
+        "background:%1;color:%2;}"
+        "input.kstream-quote:not(:checked)~*:not(label.kstream-quote){display:none!important;}"_s.arg(palette.color(QPalette::Button).name(),
+                                                                                                      palette.color(QPalette::ButtonText).name());
+    const QString toggle =
+        u"<input type=\"checkbox\" id=\"kstream-quote\" class=\"kstream-quote\"><label for=\"kstream-quote\" id=\"kstream-quote-toggle\" class=\"kstream-quote\" title=\"%1\">•••</label>"_s
+            .arg(i18nc("@info:tooltip", "Show or hide the quoted text").toHtmlEscaped());
+    return QString(html).insert(start, toggle);
+}
+
 /// The mail with our defaults in front: the mail's own <html> and <head>
 /// merge into these, and its styles override them.
 QByteArray document(const QString &html, bool followTheme, bool remoteImages, const QFont &font, const QPalette &palette)
 {
     QString css = u"html{font-family:\"%1\";font-size:%2pt;}body{margin:0;}"_s.arg(font.family()).arg(font.pointSizeF());
+    const QString folded = foldQuote(html, palette, css);
     if (followTheme) {
         css += u"html{color:%1;background:%2;}a{color:%3;}"_s.arg(palette.color(QPalette::Text).name(),
                                                                   palette.color(QPalette::Base).name(),
@@ -212,9 +233,17 @@ QByteArray document(const QString &html, bool followTheme, bool remoteImages, co
     const QString head =
         u"<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"%1\"><meta name=\"referrer\" content=\"no-referrer\"><style>%2</style>"_s
             .arg(QString::fromLatin1(contentSecurityPolicy(remoteImages)), css);
-    return (head + html).toUtf8();
+    return (head + folded).toUtf8();
 }
 
+}
+
+void openExternally(const QUrl &url)
+{
+    static const QStringList schemes{u"http"_s, u"https"_s, u"mailto"_s};
+    if (schemes.contains(url.scheme())) {
+        QDesktopServices::openUrl(url);
+    }
 }
 
 bool hasRemoteImages(const QString &html)
@@ -297,6 +326,11 @@ bool MailView::eventFilter(QObject *watched, QEvent *event)
                 return true;
             }
         }
+    }
+    // Unfolding a quote is pure CSS, which Chromium does not report as a
+    // change in contents size, so a click re-measures once it has laid out.
+    if (event->type() == QEvent::MouseButtonRelease) {
+        QTimer::singleShot(std::chrono::milliseconds(50), this, &MailView::fitHeightToContent);
     }
     return QWebEngineView::eventFilter(watched, event);
 }

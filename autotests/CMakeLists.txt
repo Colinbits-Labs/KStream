@@ -5,6 +5,7 @@ ecm_add_tests(
     threadlistmodeltest.cpp
     outgoingtest.cpp
     replytest.cpp
+    quotetest.cpp
     gmailparsetest.cpp
     quotatest.cpp
     newmailnotifiertest.cpp
@@ -21,6 +22,6 @@ ecm_add_tests(
 )
 
 # KXmlGui and the views need a platform, but never the user's display.
-set_tests_properties(threadlistmodeltest outgoingtest replytest mainwindowtest gmailparsetest mailviewtest quotatest newmailnotifiertest gmailclienttest mailboxloadertest historysynctest PROPERTIES
+set_tests_properties(threadlistmodeltest outgoingtest replytest quotetest mainwindowtest gmailparsetest mailviewtest quotatest newmailnotifiertest gmailclienttest mailboxloadertest historysynctest PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )

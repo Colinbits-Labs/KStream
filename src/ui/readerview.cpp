@@ -5,6 +5,7 @@
 
 #include "gmail/client.h"
 #include "mail/labels.h"
+#include "mail/quote.h"
 #include "mailview.h"
 #include "remoteimages.h"
 
@@ -15,6 +16,7 @@
 #include <KJobWidgets>
 #include <KLocalizedString>
 #include <KMessageWidget>
+#include <KTextToHTML>
 
 #include <QDir>
 #include <QFileDialog>
@@ -174,11 +176,21 @@ public:
         m_imagesBlocked->addAction(trust);
         m_imagesBlocked->hide();
         details->addWidget(m_imagesBlocked);
-        m_body = new QLabel(m_details);
-        m_body->setTextFormat(Qt::PlainText);
-        m_body->setWordWrap(true);
-        m_body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        m_body = textLabel(m_details);
         details->addWidget(m_body);
+        m_quoteToggle = new QToolButton(m_details);
+        m_quoteToggle->setText(u"•••"_s);
+        m_quoteToggle->setToolTip(i18nc("@info:tooltip", "Show or hide the quoted text"));
+        m_quoteToggle->setAccessibleName(i18nc("@action:button", "Quoted text"));
+        m_quoteToggle->setCheckable(true);
+        m_quoteToggle->setAutoRaise(true);
+        m_quoteToggle->hide();
+        details->addWidget(m_quoteToggle, 0, Qt::AlignLeft);
+        m_quote = textLabel(m_details);
+        m_quote->setForegroundRole(QPalette::PlaceholderText);
+        m_quote->hide();
+        details->addWidget(m_quote);
+        connect(m_quoteToggle, &QToolButton::toggled, m_quote, &QWidget::setVisible);
         layout->addWidget(m_details);
 
         if (message.body) {
@@ -202,10 +214,16 @@ public:
         m_state = Body::Shown;
         m_error->hide();
         showAttachments(body.attachments);
+        hideQuote();
         if (body.html.isEmpty()) {
-            m_body->setText(body.text);
+            const Mail::QuoteSplit split = Mail::splitQuote(body.text);
+            m_body->setText(toHtml(split.text));
             m_body->setForegroundRole(QPalette::Text);
             m_body->show();
+            if (!split.quote.isEmpty()) {
+                m_quote->setText(toHtml(split.quote));
+                m_quoteToggle->show();
+            }
             return;
         }
         // Created on demand: each view brings up a Chromium renderer. The
@@ -278,6 +296,7 @@ public:
     {
         m_state = Body::Failed;
         m_body->hide();
+        hideQuote();
         m_error->setText(i18nc("@info", "Could not download this message: %1", error));
         m_error->animatedShow();
     }
@@ -338,10 +357,36 @@ private:
         m_attachments->setVisible(!list.isEmpty());
     }
 
+    /// A selectable label for plain-text mail, whose links open outside.
+    QLabel *textLabel(QWidget *parent)
+    {
+        auto *label = new QLabel(parent);
+        label->setTextFormat(Qt::RichText);
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextBrowserInteraction | Qt::TextSelectableByKeyboard);
+        connect(label, &QLabel::linkActivated, this, [](const QString &link) {
+            openExternally(QUrl(link));
+        });
+        return label;
+    }
+
+    [[nodiscard]] static QString toHtml(const QString &text)
+    {
+        return KTextToHTML::convertToHtml(text, KTextToHTML::PreserveSpaces);
+    }
+
+    void hideQuote()
+    {
+        m_quoteToggle->setChecked(false);
+        m_quoteToggle->hide();
+        m_quote->clear();
+    }
+
     void requestBody()
     {
         m_state = Body::Loading;
         m_error->hide();
+        hideQuote();
         m_body->setText(i18nc("@info:status", "Loading message…"));
         m_body->setForegroundRole(QPalette::PlaceholderText);
         m_body->show();
@@ -359,6 +404,9 @@ private:
     KMessageWidget *m_attachmentError;
     KMessageWidget *m_imagesBlocked;
     QLabel *m_body;
+    /// Folds away the quoted history a plain-text reply ends with.
+    QToolButton *m_quoteToggle;
+    QLabel *m_quote;
     MailView *m_html = nullptr;
     QString m_htmlBody;
     bool m_imagesAllowed = false;

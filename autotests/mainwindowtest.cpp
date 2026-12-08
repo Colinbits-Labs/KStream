@@ -511,6 +511,53 @@ private Q_SLOTS:
         QCOMPARE(inbox.data(Ui::Sidebar::CountRole).toInt(), 42);
     }
 
+    void readerFoldsPlainTextQuotes()
+    {
+        Mail::Thread thread{.id = u"t"_s, .subject = u"Lunch"_s, .messages = {}};
+        thread.messages.append({.id = u"m0"_s,
+                                .from = {},
+                                .to = {},
+                                .cc = {},
+                                .replyTo = {},
+                                .internetMessageId = {},
+                                .references = {},
+                                .date = {},
+                                .snippet = {},
+                                .body = {},
+                                .labelIds = {L::Inbox}});
+        Ui::ReaderView reader;
+        reader.resize(600, 400);
+        reader.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&reader));
+        reader.setThread(thread);
+        reader.showBody(u"m0"_s, {.text = u"Menu at https://lunch.example/menu\n\nOn Mon, Bob wrote:\n> Lunch?"_s, .html = {}, .attachments = {}});
+        auto *card = reader.findChild<QWidget *>(u"m0"_s);
+        const auto visibleText = [card] {
+            QString text;
+            const QList<QLabel *> labels = card->findChildren<QLabel *>();
+            for (const QLabel *label : labels) {
+                if (label->isVisible()) {
+                    text += label->text();
+                }
+            }
+            return text;
+        };
+        QVERIFY(visibleText().contains(u"<a href=\"https://lunch.example/menu\">"_s));
+        QVERIFY(!visibleText().contains(u"Lunch?"_s));
+        const auto buttons = card->findChildren<QToolButton *>();
+        const auto quote = std::ranges::find_if(buttons, [](const QToolButton *button) {
+            return button->isCheckable();
+        });
+        QVERIFY(quote != buttons.end());
+        QToolButton *toggle = *quote;
+        QVERIFY(toggle->isVisible());
+        toggle->click();
+        QVERIFY(visibleText().contains(u"Lunch?"_s));
+
+        reader.showBody(u"m0"_s, {.text = u"No quote here"_s, .html = {}, .attachments = {}});
+        QVERIFY(!toggle->isVisible());
+    }
+
     void readerAsksForEachMissingBodyOnce()
     {
         Mail::Thread thread{.id = u"t"_s, .subject = u"Hello"_s, .messages = {}};
