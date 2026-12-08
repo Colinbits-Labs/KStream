@@ -7,6 +7,7 @@ target_sources(kstreamcore PRIVATE
     mail/labels.h
     mail/mailboxquery.cpp mail/mailboxquery.h
     mail/outgoing.cpp mail/outgoing.h
+    mail/reply.cpp mail/reply.h
     mail/thread.cpp mail/thread.h
     demo/demomailbox.cpp demo/demomailbox.h
     gmail/account.cpp gmail/account.h

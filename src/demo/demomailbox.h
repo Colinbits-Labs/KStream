@@ -21,7 +21,8 @@ struct Mailbox {
 /// @p now so "today" rows always exist. Same @p threadCount, same content.
 [[nodiscard]] Mailbox generate(int threadCount, const QDateTime &now);
 
-/// The thread Gmail would file @p message in when sent at @p now, for
-/// sending from the demo mailbox, which has no Gmail to ask.
-[[nodiscard]] Mail::Thread sentThread(const Mail::OutgoingMessage &message, const QDateTime &now);
+/// @p thread with @p message added as sent at @p now, the way Gmail would
+/// file it, for sending from the demo mailbox, which has no Gmail to ask. An
+/// empty @p thread starts a new one.
+[[nodiscard]] Mail::Thread withSent(Mail::Thread thread, const Mail::OutgoingMessage &message, const QDateTime &now);
 }

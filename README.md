@@ -21,10 +21,11 @@ Early development, usable for reading mail. With a Gmail account, KStream:
   with a warning if Gmail refuses; a two-finger swipe on a thread archives it (right) or trashes it (left);
 - searches all your mail on Gmail when you press Enter, with Gmail's operators (`from:`, `has:attachment`, `label:`
   and the rest); Escape returns to the mailbox you were in;
-- writes and sends new messages in rich or plain text, with spellcheck.
+- writes and sends new messages in rich or plain text, with spellcheck, and replies, replies to all and forwards
+  (with the original's attachments) in the same conversation.
 
-Not there yet: labelling, moving, snoozing and undo (milestone 4); inline images; replies, forwards, drafts and
-attachments (milestone 5). Mail is loaded on demand and nothing is stored on disk. Everything can be tried without an
+Not there yet: labelling, moving, snoozing and undo (milestone 4); inline images; drafts and attaching your own files
+(milestone 5). Mail is loaded on demand and nothing is stored on disk. Everything can be tried without an
 account against a built-in demo mailbox with `--demo`.
 
 1. ~~Three-pane window, menus, shortcuts, demo data~~

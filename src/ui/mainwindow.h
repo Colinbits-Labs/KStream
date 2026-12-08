@@ -5,6 +5,7 @@
 
 #include "gmail/client.h"
 #include "mail/outgoing.h"
+#include "mail/reply.h"
 #include "mail/thread.h"
 #include "threadlistmodel.h"
 
@@ -34,6 +35,7 @@ class Account;
 namespace KStream::Ui
 {
 
+class ComposerWindow;
 class MailboxBanner;
 class NewMailNotifier;
 class ReaderView;
@@ -118,8 +120,12 @@ private:
     /// Sends @p edit to Gmail and settles it in the model.
     QCoro::Task<> sendLabelEdit(ThreadListModel::LabelEdit edit, QStringList add, QStringList remove);
     void moveCurrent(int delta);
+    ComposerWindow *openComposer();
     /// Opens a composer for a new message.
     void compose();
+    /// Opens a composer answering or forwarding the selected thread's newest
+    /// message, once its text (and, to forward, its attachments) is loaded.
+    QCoro::Task<> respond(Mail::Response response);
     /// Sends @p message from the composer and shows it in Sent at once. In
     /// the demo mailbox it only lands in Sent.
     QCoro::Task<Gmail::Result<void>> sendMessage(Mail::OutgoingMessage message);
@@ -183,6 +189,8 @@ private:
     QSplitter *m_splitter;
     QLineEdit *m_search;
     QList<QAction *> m_selectionActions;
+    /// Reply, Reply All and Forward, which need exactly one thread selected.
+    QList<QAction *> m_responseActions;
     KToggleAction *m_star = nullptr;
     QAction *m_compose = nullptr;
     QAction *m_signOut = nullptr;
@@ -193,6 +201,8 @@ private:
     /// When the last activity finished; invalid until something has loaded.
     QDateTime m_lastUpdated;
     QString m_mailboxTitle;
+    /// The signed-in (or demo) address, which Reply All leaves out.
+    QString m_address;
     /// Where each mailbox's or search's next page starts; empty once Gmail
     /// has no more, missing until its first page has loaded.
     QHash<Listing, QString> m_pageTokens;

@@ -16,6 +16,7 @@
 #include <KToggleAction>
 
 #include <QFormLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
 #include <QVBoxLayout>
@@ -43,6 +44,7 @@ ComposerWindow::ComposerWindow(Sender send, QWidget *parent)
     , m_cc(new QLineEdit(this))
     , m_bcc(new QLineEdit(this))
     , m_subject(new QLineEdit(this))
+    , m_attachments(new QLabel(this))
     , m_body(new KPIMTextEdit::RichTextComposer(this))
 {
     auto *central = new QWidget(this);
@@ -59,6 +61,12 @@ ComposerWindow::ComposerWindow(Sender send, QWidget *parent)
     m_fields->addRow(i18nc("@label:textbox", "Cc:"), m_cc);
     m_fields->addRow(i18nc("@label:textbox", "Bcc:"), m_bcc);
     m_fields->addRow(i18nc("@label:textbox", "Subject:"), m_subject);
+    m_fields->addRow(i18nc("@label", "Attachments:"), m_attachments);
+    m_fields->setRowVisible(m_attachments, false);
+    // One line that may be cut off, rather than one that widens the window;
+    // the tooltip has the whole list.
+    m_attachments->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_attachments->setMinimumWidth(1);
     const QString addresses = i18nc("@info:placeholder", "Addresses, separated by commas");
     for (QLineEdit *field : {m_to, m_cc, m_bcc}) {
         field->setPlaceholderText(addresses);
@@ -150,6 +158,41 @@ KMessageWidget *ComposerWindow::message() const
     return m_message;
 }
 
+QLabel *ComposerWindow::attachments() const
+{
+    return m_attachments;
+}
+
+void ComposerWindow::setMessage(const Mail::OutgoingMessage &message)
+{
+    m_basis = message;
+    m_to->setText(Mail::formatAddresses(message.to));
+    m_cc->setText(Mail::formatAddresses(message.cc));
+    m_bcc->setText(Mail::formatAddresses(message.bcc));
+    if (!message.cc.isEmpty() || !message.bcc.isEmpty()) {
+        m_showCopies->setChecked(true);
+    }
+    m_subject->setText(message.subject);
+    m_body->setPlainText(message.text);
+    // Above the quote, where Gmail puts the cursor too.
+    m_body->moveCursor(QTextCursor::Start);
+    m_body->document()->setModified(false);
+
+    QStringList names;
+    for (const auto &attachment : message.attachments) {
+        names.append(attachment.name);
+    }
+    m_attachments->setText(names.join(u", "_s));
+    m_attachments->setToolTip(names.join(u'\n'));
+    m_fields->setRowVisible(m_attachments, !names.isEmpty());
+
+    if (m_to->text().isEmpty()) {
+        m_to->setFocus();
+    } else {
+        m_body->setFocus();
+    }
+}
+
 void ComposerWindow::setCopiesVisible(bool visible)
 {
     m_fields->setRowVisible(m_cc, visible);
@@ -158,7 +201,7 @@ void ComposerWindow::setCopiesVisible(bool visible)
 
 std::expected<Mail::OutgoingMessage, QString> ComposerWindow::outgoing() const
 {
-    Mail::OutgoingMessage message;
+    Mail::OutgoingMessage message = m_basis;
     for (const auto &[field, contacts] : {std::pair{m_to, &message.to}, std::pair{m_cc, &message.cc}, std::pair{m_bcc, &message.bcc}}) {
         auto parsed = Mail::parseAddresses(field->text());
         if (!parsed) {
@@ -185,13 +228,13 @@ std::expected<Mail::OutgoingMessage, QString> ComposerWindow::outgoing() const
     return message;
 }
 
-bool ComposerWindow::isEmpty() const
+bool ComposerWindow::isModified() const
 {
-    return std::ranges::all_of(std::initializer_list<QLineEdit *>{m_to, m_cc, m_bcc, m_subject},
+    return std::ranges::any_of(std::initializer_list<QLineEdit *>{m_to, m_cc, m_bcc, m_subject},
                                [](const QLineEdit *field) {
-                                   return field->text().trimmed().isEmpty();
+                                   return field->isModified();
                                })
-        && m_body->document()->isEmpty();
+        || m_body->document()->isModified();
 }
 
 void ComposerWindow::setSending(bool sending)
@@ -206,6 +249,13 @@ void ComposerWindow::setSending(bool sending)
     } else {
         m_message->hide();
     }
+}
+
+void ComposerWindow::showWarning(const QString &text)
+{
+    m_message->setMessageType(KMessageWidget::Warning);
+    m_message->setText(text);
+    m_message->animatedShow();
 }
 
 void ComposerWindow::showError(const QString &text)
@@ -248,7 +298,7 @@ bool ComposerWindow::queryClose()
     if (m_sending) {
         return false;
     }
-    if (m_sent || isEmpty()) {
+    if (m_sent || !isModified()) {
         return true;
     }
     return KMessageBox::warningContinueCancel(this,

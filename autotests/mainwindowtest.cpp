@@ -127,6 +127,21 @@ private:
         return composer;
     }
 
+    /// Waits for the composer that Reply, Reply All or Forward opens once the
+    /// original has loaded.
+    [[nodiscard]] Ui::ComposerWindow *awaitComposer() const
+    {
+        Ui::ComposerWindow *composer = nullptr;
+        const bool opened = QTest::qWaitFor([&] {
+            composer = m_window->findChild<Ui::ComposerWindow *>();
+            return composer != nullptr;
+        });
+        if (!opened) {
+            qFatal("no composer opened");
+        }
+        return composer;
+    }
+
     /// The messages posted to messages.send, parsed.
     [[nodiscard]] std::vector<std::unique_ptr<const KMime::Message>> sentMessages() const
     {
@@ -468,7 +483,17 @@ private Q_SLOTS:
     void sidebarShowsGmailCountsOnceLoaded()
     {
         Mail::Thread unread{.id = u"a"_s, .subject = {}, .messages = {}};
-        unread.messages.append({.id = u"m"_s, .from = {}, .to = {}, .date = {}, .snippet = {}, .body = {}, .labelIds = {L::Inbox, L::Unread}});
+        unread.messages.append({.id = u"m"_s,
+                                .from = {},
+                                .to = {},
+                                .cc = {},
+                                .replyTo = {},
+                                .internetMessageId = {},
+                                .references = {},
+                                .date = {},
+                                .snippet = {},
+                                .body = {},
+                                .labelIds = {L::Inbox, L::Unread}});
         Ui::ThreadListModel model;
         model.setThreads({unread});
         Ui::Sidebar sidebar(&model);
@@ -490,7 +515,17 @@ private Q_SLOTS:
     {
         Mail::Thread thread{.id = u"t"_s, .subject = u"Hello"_s, .messages = {}};
         for (const auto &id : {u"m0"_s, u"m1"_s}) {
-            thread.messages.append({.id = id, .from = {}, .to = {}, .date = {}, .snippet = {}, .body = {}, .labelIds = {L::Inbox}});
+            thread.messages.append({.id = id,
+                                    .from = {},
+                                    .to = {},
+                                    .cc = {},
+                                    .replyTo = {},
+                                    .internetMessageId = {},
+                                    .references = {},
+                                    .date = {},
+                                    .snippet = {},
+                                    .body = {},
+                                    .labelIds = {L::Inbox}});
         }
         Ui::ReaderView reader;
         reader.resize(600, 400);
@@ -536,7 +571,17 @@ private Q_SLOTS:
     void attachmentsDownloadWhenOpenedOrSaved()
     {
         Mail::Thread thread{.id = u"t"_s, .subject = u"Trip"_s, .messages = {}};
-        thread.messages.append({.id = u"m0"_s, .from = {}, .to = {}, .date = {}, .snippet = {}, .body = {}, .labelIds = {L::Inbox}});
+        thread.messages.append({.id = u"m0"_s,
+                                .from = {},
+                                .to = {},
+                                .cc = {},
+                                .replyTo = {},
+                                .internetMessageId = {},
+                                .references = {},
+                                .date = {},
+                                .snippet = {},
+                                .body = {},
+                                .labelIds = {L::Inbox}});
         const Mail::Attachment itinerary{.id = u"att-1"_s, .name = u"Itinerary.pdf"_s, .mimeType = u"application/pdf"_s, .size = 48213};
         const QByteArray contents("%PDF-1.7 itinerary");
         QTemporaryDir downloads;
@@ -624,6 +669,10 @@ private Q_SLOTS:
             thread.messages.append({.id = id,
                                     .from = {.name = u"Ann"_s, .address = u"Ann@news.example"_s},
                                     .to = {},
+                                    .cc = {},
+                                    .replyTo = {},
+                                    .internetMessageId = {},
+                                    .references = {},
                                     .date = {},
                                     .snippet = {},
                                     .body = {},
@@ -970,6 +1019,77 @@ private Q_SLOTS:
         QCOMPARE(m_window->threadList()->model()->index(0, 0).data(Ui::ThreadListModel::SubjectRole).toString(), u"Demo hello"_s);
     }
 
+    void replyThreadsInGmail()
+    {
+        openSignedInAndSettle();
+        select(0);
+        settle();
+        const QString threadId = idAt(0);
+        action(u"reply"_s)->trigger();
+        QPointer composer = awaitComposer();
+        QCOMPARE(composer->to()->text(), u"Me <me@example.com>"_s);
+        QCOMPARE(composer->subject()->text(), u"Re: Design review: sync engine"_s);
+        QVERIFY(composer->body()->toPlainText().contains(u"wrote:\n> "_s));
+        QTest::keyClicks(composer->body(), u"Sounds good"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(!composer);
+
+        QCOMPARE(postsTo(u"messages/send"_s).constFirst()[u"threadId"_s].toString(), threadId);
+        const auto sent = sentMessages();
+        QVERIFY(sent.at(0)->decodedText().startsWith(u"Sounds good"_s));
+        QCOMPARE(sent.at(0)->subject()->asUnicodeString(), u"Re: Design review: sync engine"_s);
+        settle();
+    }
+
+    void forwardCarriesTheAttachments()
+    {
+        openSignedInAndSettle();
+        select(0);
+        settle();
+        action(u"forward"_s)->trigger();
+        QPointer composer = awaitComposer();
+        QVERIFY(composer->to()->text().isEmpty());
+        QVERIFY(composer->attachments()->isVisible());
+        QVERIFY(composer->attachments()->text().contains(u"Itinerary.pdf"_s));
+        composer->to()->setText(u"bob@example.org"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(!composer);
+
+        const auto sent = sentMessages();
+        QCOMPARE(sent.at(0)->contentType()->mimeType(), "multipart/mixed");
+        const auto parts = sent.at(0)->contents();
+        const auto itinerary = std::ranges::find_if(parts, [](const KMime::Content *part) {
+            const auto *disposition = part->contentDisposition();
+            return disposition && disposition->filename() == u"Itinerary.pdf"_s;
+        });
+        QVERIFY(itinerary != parts.end());
+        QCOMPARE((*itinerary)->decodedBody(), FakeGmail::attachment(u"ANGjdJ-itinerary"_s));
+        settle();
+    }
+
+    void respondingNeedsOneThread()
+    {
+        m_window->threadList()->clearSelection();
+        QVERIFY(!action(u"reply"_s)->isEnabled());
+        m_window->threadList()->selectAll();
+        QVERIFY(!action(u"reply_all"_s)->isEnabled());
+        select(0);
+        QVERIFY(action(u"forward"_s)->isEnabled());
+    }
+
+    void replyInDemoJoinsTheThread()
+    {
+        select(0);
+        const QString id = idAt(0);
+        const qsizetype before = m_window->threads()->find(id)->messages.size();
+        action(u"reply"_s)->trigger();
+        QPointer composer = awaitComposer();
+        QTest::keyClicks(composer->body(), u"Thanks"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(!composer);
+        QCOMPARE(m_window->threads()->find(id)->messages.size(), before + 1);
+    }
+
     void composeIsUnavailableOnTheWelcomePage()
     {
         m_window->showWelcome();
@@ -990,7 +1110,7 @@ private Q_SLOTS:
 
     void plannedActionsAreDisabled()
     {
-        for (const auto &name : {u"reply"_s, u"label_as"_s, u"snooze"_s}) {
+        for (const auto &name : {u"label_as"_s, u"snooze"_s}) {
             QVERIFY2(!action(name)->isEnabled(), qPrintable(name));
         }
     }

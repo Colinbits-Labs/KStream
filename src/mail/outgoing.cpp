@@ -8,6 +8,8 @@
 
 #include <memory>
 
+using namespace Qt::StringLiterals;
+
 namespace KStream::Mail
 {
 namespace
@@ -38,6 +40,24 @@ void setText(KMime::Content *content, const QByteArray &mimeType, const QString 
     content->setBody(text.toUtf8());
 }
 
+/// The text of @p message into @p content: one text/plain part, or
+/// multipart/alternative when there is HTML too.
+void setBody(KMime::Content *content, const OutgoingMessage &message)
+{
+    if (message.html.isEmpty()) {
+        setText(content, "text/plain", message.text);
+        return;
+    }
+    content->contentType()->setMimeType("multipart/alternative");
+    content->contentType()->setBoundary(KMime::multiPartBoundary());
+    // Plain text first: RFC 2046 orders alternatives from least to most
+    // faithful, and readers show the last one they understand.
+    for (const auto &[mimeType, text] : {std::pair{QByteArray("text/plain"), message.text}, std::pair{QByteArray("text/html"), message.html}}) {
+        auto part = std::make_unique<KMime::Content>();
+        setText(part.get(), mimeType, text);
+        content->appendContent(std::move(part));
+    }
+}
 }
 
 std::expected<QList<Contact>, AddressError> parseAddresses(const QString &text)
@@ -59,6 +79,15 @@ std::expected<QList<Contact>, AddressError> parseAddresses(const QString &text)
     return contacts;
 }
 
+QString formatAddresses(const QList<Contact> &contacts)
+{
+    QStringList list;
+    for (const auto &contact : contacts) {
+        list.append(KEmailAddress::normalizedAddress(contact.name, contact.address));
+    }
+    return list.join(u", "_s);
+}
+
 QByteArray toMime(const OutgoingMessage &message)
 {
     KMime::Message mime;
@@ -78,16 +107,29 @@ QByteArray toMime(const OutgoingMessage &message)
     mime.subject()->fromUnicodeString(message.subject);
     mime.date()->setDateTime(QDateTime::currentDateTime());
 
-    if (message.html.isEmpty()) {
-        setText(&mime, "text/plain", message.text);
+    if (!message.inReplyTo.isEmpty()) {
+        mime.inReplyTo()->appendIdentifier(message.inReplyTo.toLatin1());
+    }
+    for (const QString &id : message.references) {
+        mime.references()->appendIdentifier(id.toLatin1());
+    }
+
+    if (message.attachments.isEmpty()) {
+        setBody(&mime, message);
     } else {
-        mime.contentType()->setMimeType("multipart/alternative");
+        mime.contentType()->setMimeType("multipart/mixed");
         mime.contentType()->setBoundary(KMime::multiPartBoundary());
-        // Plain text first: RFC 2046 orders alternatives from least to most
-        // faithful, and readers show the last one they understand.
-        for (const auto &[mimeType, text] : {std::pair{QByteArray("text/plain"), message.text}, std::pair{QByteArray("text/html"), message.html}}) {
+        auto body = std::make_unique<KMime::Content>();
+        setBody(body.get(), message);
+        mime.appendContent(std::move(body));
+        for (const auto &attachment : message.attachments) {
             auto part = std::make_unique<KMime::Content>();
-            setText(part.get(), mimeType, text);
+            part->contentType()->setMimeType(attachment.mimeType.toLatin1());
+            part->contentType()->setName(attachment.name);
+            part->contentDisposition()->setDisposition(KMime::Headers::CDattachment);
+            part->contentDisposition()->setFilename(attachment.name);
+            part->contentTransferEncoding()->setEncoding(KMime::Headers::CEbase64);
+            part->setBody(attachment.data);
             mime.appendContent(std::move(part));
         }
     }

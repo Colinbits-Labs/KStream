@@ -90,11 +90,13 @@ public:
             return modify(u"messages/batchModify"_s, request, QHttpServerResponse(Status::NoContent));
         });
 
-        // Sent mail is filed in a new thread, which threads.get then serves.
+        // Sent mail is filed in the thread it names or a new one, which
+        // threads.get then serves.
         m_server.route(u"/gmail/v1/users/me/messages/send"_s, Method::Post, [modify](const QHttpServerRequest &request) {
+            const QString threadId = QJsonDocument::fromJson(request.body()).object().value(u"threadId"_s).toString(u"sent-thread"_s);
             return modify(u"messages/send"_s,
                           request,
-                          QHttpServerResponse(QJsonObject{{u"id"_s, u"sent-1"_s}, {u"threadId"_s, u"sent-thread"_s}, {u"labelIds"_s, QJsonArray{u"SENT"_s}}}));
+                          QHttpServerResponse(QJsonObject{{u"id"_s, u"sent-1"_s}, {u"threadId"_s, threadId}, {u"labelIds"_s, QJsonArray{u"SENT"_s}}}));
         });
 
         // Only the refreshed token is accepted here, to exercise the 401 retry.
