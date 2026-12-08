@@ -94,6 +94,8 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     , m_reader(new ReaderView(this))
     , m_splitter(new QSplitter(this))
     , m_search(new QLineEdit(this))
+    , m_undoBar(new KMessageWidget(this))
+    , m_undoTimer(new QTimer(this))
     , m_pollTimer(new QTimer(this))
     , m_notifier(new NewMailNotifier(m_threads, this))
 {
@@ -104,6 +106,14 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
         }
     });
     connect(m_notifier, &NewMailNotifier::openRequested, this, &MainWindow::openFromNotification);
+    // Long enough to notice a mistake, short enough not to linger; Undo
+    // keeps working from the keyboard after the bar has gone.
+    m_undoBar->setMessageType(KMessageWidget::Information);
+    m_undoBar->setCloseButtonVisible(true);
+    m_undoBar->hide();
+    m_undoTimer->setSingleShot(true);
+    m_undoTimer->setInterval(std::chrono::seconds(8));
+    connect(m_undoTimer, &QTimer::timeout, m_undoBar, &KMessageWidget::animatedHide);
     // Single shot and restarted after each poll, so polls never overlap.
     m_pollTimer->setSingleShot(true);
     connect(m_pollTimer, &QTimer::timeout, this, [this] {
@@ -148,6 +158,7 @@ MainWindow::MainWindow(Gmail::Account *account, QWidget *parent)
     mailboxLayout->setContentsMargins(0, 0, 0, 0);
     mailboxLayout->setSpacing(0);
     mailboxLayout->addWidget(m_banner);
+    mailboxLayout->addWidget(m_undoBar);
     mailboxLayout->addWidget(m_splitter);
     m_pages->addWidget(m_welcome);
     m_pages->addWidget(m_mailbox);
@@ -267,6 +278,9 @@ void MainWindow::showMailbox(const QString &account, const QList<Mail::Label> &l
     m_reader->setLabelNames(readerLabelNames(labels));
     m_reader->clear();
     m_address = account;
+    m_undoSteps.clear();
+    m_undo->setEnabled(false);
+    m_undoBar->hide();
     m_sidebar->setAccount(account, labels);
     m_pages->setCurrentWidget(m_mailbox);
     m_sidebar->select(Sidebar::Mailbox::Inbox);
@@ -743,8 +757,10 @@ void MainWindow::setupActions()
     planned(add(u"label_as"_s, i18nc("@action", "Label As…"), u"tag"_s, {Qt::Key_L}));
     planned(add(u"move_to"_s, i18nc("@action", "Move To…"), u"go-jump"_s, {Qt::Key_V}));
     planned(add(u"snooze"_s, i18nc("@action", "Snooze…"), u"chronometer"_s, {Qt::Key_B}));
-    planned(KStandardAction::undo(this, [] { }, ac));
-    KActionCollection::setDefaultShortcuts(ac->action(KStandardAction::name(KStandardAction::Undo)), {Qt::CTRL | Qt::Key_Z, Qt::Key_Z});
+    m_undo = KStandardAction::undo(this, &MainWindow::undo, ac);
+    KActionCollection::setDefaultShortcuts(m_undo, {Qt::CTRL | Qt::Key_Z, Qt::Key_Z});
+    m_undo->setEnabled(false);
+    m_undoBar->addAction(m_undo);
     m_refresh = KStandardAction::redisplay(this, &MainWindow::refresh, ac);
     m_compose->setPriority(QAction::NormalPriority);
 
@@ -753,25 +769,29 @@ void MainWindow::setupActions()
                                  const QString &icon,
                                  const QList<QKeySequence> &shortcuts,
                                  const QStringList &addLabels,
-                                 const QStringList &removeLabels) {
+                                 const QStringList &removeLabels,
+                                 const KLocalizedString &done) {
         QAction *action = add(name, text, icon, shortcuts);
-        connect(action, &QAction::triggered, this, [this, addLabels, removeLabels] {
-            modifySelection(addLabels, removeLabels);
+        connect(action, &QAction::triggered, this, [this, addLabels, removeLabels, done] {
+            modifySelection(addLabels, removeLabels, done);
         });
         m_selectionActions.append(action);
         return action;
     };
     const QStringList trashAdd{L::Trash};
     const QStringList leaveInbox{L::Inbox};
-    QAction *archive = onSelection(u"archive"_s, i18nc("@action", "Archive"), u"archive-insert"_s, {Qt::Key_E, Qt::Key_Y}, {}, leaveInbox);
-    QAction *trash = onSelection(u"trash"_s, i18nc("@action", "Move to Trash"), u"edit-delete"_s, {Qt::Key_NumberSign, Qt::Key_Delete}, trashAdd, leaveInbox);
+    const KLocalizedString archived = ki18ncp("@info:status", "Archived a conversation", "Archived %1 conversations");
+    const KLocalizedString trashed = ki18ncp("@info:status", "Moved a conversation to Trash", "Moved %1 conversations to Trash");
+    QAction *archive = onSelection(u"archive"_s, i18nc("@action", "Archive"), u"archive-insert"_s, {Qt::Key_E, Qt::Key_Y}, {}, leaveInbox, archived);
+    QAction *trash =
+        onSelection(u"trash"_s, i18nc("@action", "Move to Trash"), u"edit-delete"_s, {Qt::Key_NumberSign, Qt::Key_Delete}, trashAdd, leaveInbox, trashed);
     // As in Mimestream and Apple Mail.
     m_list->setSwipeAction(ThreadListView::SwipeDirection::Right, {.action = archive, .background = KColorScheme::PositiveBackground});
     m_list->setSwipeAction(ThreadListView::SwipeDirection::Left, {.action = trash, .background = KColorScheme::NegativeBackground});
     connect(m_list,
             &ThreadListView::swiped,
             this,
-            [this, archive, trash, trashAdd, leaveInbox](const QModelIndex &index, ThreadListView::SwipeDirection direction) {
+            [this, archive, trash, trashAdd, leaveInbox, archived, trashed](const QModelIndex &index, ThreadListView::SwipeDirection direction) {
                 const bool toArchive = direction == ThreadListView::SwipeDirection::Right;
                 // The open thread goes as it would from the keyboard, and the next
                 // one opens in its place.
@@ -781,17 +801,39 @@ void MainWindow::setupActions()
                 }
                 // Any other row goes without being opened, so it is not marked read
                 // and what the user is reading stays put.
-                modifyThreads({m_filter->threadId(index)}, toArchive ? QStringList{} : trashAdd, leaveInbox);
+                remember((toArchive ? archived : trashed).subs(1).toString(),
+                         modifyThreads({m_filter->threadId(index)}, toArchive ? QStringList{} : trashAdd, leaveInbox));
             });
-    onSelection(u"spam"_s, i18nc("@action", "Report Spam"), u"mail-mark-junk"_s, {Qt::Key_Exclam}, {L::Spam}, {L::Inbox});
-    onSelection(u"mark_read"_s, i18nc("@action", "Mark as Read"), u"mail-mark-read"_s, {Qt::SHIFT | Qt::Key_I}, {}, {L::Unread});
-    onSelection(u"mark_unread"_s, i18nc("@action", "Mark as Unread"), u"mail-mark-unread"_s, {Qt::SHIFT | Qt::Key_U}, {L::Unread}, {});
+    onSelection(u"spam"_s,
+                i18nc("@action", "Report Spam"),
+                u"mail-mark-junk"_s,
+                {Qt::Key_Exclam},
+                {L::Spam},
+                {L::Inbox},
+                ki18ncp("@info:status", "Reported a conversation as spam", "Reported %1 conversations as spam"));
+    onSelection(u"mark_read"_s,
+                i18nc("@action", "Mark as Read"),
+                u"mail-mark-read"_s,
+                {Qt::SHIFT | Qt::Key_I},
+                {},
+                {L::Unread},
+                ki18ncp("@info:status", "Marked a conversation as read", "Marked %1 conversations as read"));
+    onSelection(u"mark_unread"_s,
+                i18nc("@action", "Mark as Unread"),
+                u"mail-mark-unread"_s,
+                {Qt::SHIFT | Qt::Key_U},
+                {L::Unread},
+                {},
+                ki18ncp("@info:status", "Marked a conversation as unread", "Marked %1 conversations as unread"));
 
     m_star = new KToggleAction(QIcon::fromTheme(u"starred"_s), i18nc("@action", "Star"), this);
     ac->addAction(u"star"_s, m_star);
     KActionCollection::setDefaultShortcut(m_star, Qt::Key_S);
     connect(m_star, &QAction::triggered, this, [this](bool checked) {
-        modifySelection(checked ? QStringList{L::Starred} : QStringList{}, checked ? QStringList{} : QStringList{L::Starred});
+        modifySelection(checked ? QStringList{L::Starred} : QStringList{},
+                        checked ? QStringList{} : QStringList{L::Starred},
+                        checked ? ki18ncp("@info:status", "Starred a conversation", "Starred %1 conversations")
+                                : ki18ncp("@info:status", "Removed the star from a conversation", "Removed the star from %1 conversations"));
     });
     m_selectionActions.append(m_star);
 
@@ -1004,7 +1046,7 @@ QStringList MainWindow::selectedThreadIds() const
     return ids;
 }
 
-void MainWindow::modifySelection(const QStringList &add, const QStringList &remove)
+void MainWindow::modifySelection(const QStringList &add, const QStringList &remove, const KLocalizedString &done)
 {
     const QModelIndexList rows = m_list->selectionModel()->selectedRows();
     if (rows.isEmpty()) {
@@ -1016,7 +1058,8 @@ void MainWindow::modifySelection(const QStringList &add, const QStringList &remo
         // would open the last selected thread on its way out and mark it
         // read in Gmail.
         const QScopedValueRollback modifying(m_modifyingSelection, true);
-        modifyThreads(selectedThreadIds(), add, remove);
+        const QStringList ids = selectedThreadIds();
+        remember(done.subs(ids.size()).toString(), modifyThreads(ids, add, remove));
     }
     updateActions();
     showCurrentThread();
@@ -1028,16 +1071,17 @@ void MainWindow::modifySelection(const QStringList &add, const QStringList &remo
     }
 }
 
-void MainWindow::modifyThreads(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
+ThreadListModel::LabelEdit MainWindow::modifyThreads(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
 {
     const ThreadListModel::LabelEdit edit = m_threads->modifyLabels(threadIds, add, remove);
     // The demo mailbox has no Gmail to refuse the change.
     if (!isOnline()) {
         m_threads->confirmEdit(edit.id);
-        return;
+        return edit;
     }
     ++m_editsSent;
     QCoro::connect(sendLabelEdit(edit, add, remove), this, [] { });
+    return edit;
 }
 
 QCoro::Task<> MainWindow::sendLabelEdit(ThreadListModel::LabelEdit edit, QStringList add, QStringList remove)
@@ -1051,13 +1095,68 @@ QCoro::Task<> MainWindow::sendLabelEdit(ThreadListModel::LabelEdit edit, QString
     if (m_account->email() != email) {
         co_return;
     }
-    if (!sent) {
-        m_threads->revertEdit(edit.id);
-        m_banner->showWarning(MailboxBanner::Source::Actions, i18nc("@info", "Could not save the change to Gmail, so it was undone: %1", sent.error().message));
+    settleEdit(edit.id, sent);
+}
+
+QCoro::Task<> MainWindow::sendMessageLabels(ThreadListModel::LabelEdit edit, QList<Mail::LabelChange> changes)
+{
+    const QString email = m_account->email();
+    // Messages that change alike share a batchModify.
+    QMap<std::pair<QStringList, QStringList>, QStringList> groups;
+    for (Mail::LabelChange &change : changes) {
+        std::ranges::sort(change.add);
+        std::ranges::sort(change.remove);
+        groups[{change.add, change.remove}].append(change.messageId);
+    }
+    Gmail::Result<void> sent;
+    for (auto it = groups.cbegin(); it != groups.cend() && sent; ++it) {
+        sent = co_await m_account->client().modifyMessages(it.value(), it.key().first, it.key().second);
+    }
+    if (m_account->email() != email) {
         co_return;
     }
-    m_threads->confirmEdit(edit.id);
+    settleEdit(edit.id, sent);
+}
+
+void MainWindow::settleEdit(quint64 id, const Gmail::Result<void> &sent)
+{
+    if (!sent) {
+        m_threads->revertEdit(id);
+        m_banner->showWarning(MailboxBanner::Source::Actions, i18nc("@info", "Could not save the change to Gmail, so it was undone: %1", sent.error().message));
+        return;
+    }
+    m_threads->confirmEdit(id);
     m_banner->clearWarning(MailboxBanner::Source::Actions);
+}
+
+void MainWindow::remember(const QString &done, const ThreadListModel::LabelEdit &edit)
+{
+    if (edit.undo.isEmpty()) {
+        return;
+    }
+    m_undoSteps.append(edit.undo);
+    m_undo->setEnabled(true);
+    m_undoBar->setText(done);
+    m_undoBar->animatedShow();
+    m_undoTimer->start();
+}
+
+void MainWindow::undo()
+{
+    if (m_undoSteps.isEmpty()) {
+        return;
+    }
+    const QList<Mail::LabelChange> changes = m_undoSteps.takeLast();
+    m_undo->setEnabled(!m_undoSteps.isEmpty());
+    m_undoTimer->stop();
+    m_undoBar->animatedHide();
+    const ThreadListModel::LabelEdit edit = m_threads->modifyMessageLabels(changes);
+    if (!isOnline()) {
+        m_threads->confirmEdit(edit.id);
+        return;
+    }
+    ++m_editsSent;
+    QCoro::connect(sendMessageLabels(edit, changes), this, [] { });
 }
 
 void MainWindow::moveCurrent(int delta)

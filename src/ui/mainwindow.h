@@ -20,6 +20,8 @@
 #include <optional>
 
 class KBusyIndicatorWidget;
+class KLocalizedString;
+class KMessageWidget;
 class QLabel;
 class QTimer;
 class KToggleAction;
@@ -113,12 +115,22 @@ private:
     void updateActions();
     void showCurrentThread();
     [[nodiscard]] QStringList selectedThreadIds() const;
-    void modifySelection(const QStringList &add, const QStringList &remove);
+    /// Changes labels on the selection as a user action, which Undo can
+    /// reverse; @p done says what happened, given the thread count.
+    void modifySelection(const QStringList &add, const QStringList &remove, const KLocalizedString &done);
     /// Changes labels on @p threadIds in the window at once and, when signed
     /// in, in Gmail, undoing the change if Gmail refuses it.
-    void modifyThreads(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
+    ThreadListModel::LabelEdit modifyThreads(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
     /// Sends @p edit to Gmail and settles it in the model.
     QCoro::Task<> sendLabelEdit(ThreadListModel::LabelEdit edit, QStringList add, QStringList remove);
+    /// Sends @p edit, made of per-message @p changes, to Gmail and settles it.
+    QCoro::Task<> sendMessageLabels(ThreadListModel::LabelEdit edit, QList<Mail::LabelChange> changes);
+    /// Confirms edit @p id, or reverts it and says so if Gmail refused it.
+    void settleEdit(quint64 id, const Gmail::Result<void> &sent);
+    /// Offers to undo @p edit, a user action described by @p done.
+    void remember(const QString &done, const ThreadListModel::LabelEdit &edit);
+    /// Reverses the last action remembered, in the window and in Gmail.
+    void undo();
     void moveCurrent(int delta);
     ComposerWindow *openComposer();
     /// Opens a composer for a new message.
@@ -213,6 +225,12 @@ private:
     QString m_searchedThread;
     /// Where the next live update starts; empty when signed out.
     QString m_historyId;
+    /// "Archived a conversation · Undo", shown briefly after each action.
+    KMessageWidget *m_undoBar;
+    QTimer *m_undoTimer;
+    QAction *m_undo = nullptr;
+    /// Each remembered action's undo, oldest first.
+    QList<QList<Mail::LabelChange>> m_undoSteps;
     QTimer *m_pollTimer;
     NewMailNotifier *m_notifier;
     /// Polls that failed in a row; one failure alone is not worth a warning.

@@ -36,6 +36,13 @@ Mail::Thread makeThread(const QString &id, QSet<QString> labels, const QString &
     return thread;
 }
 
+/// Adds a message to @p thread under its own id, as Gmail gives every message.
+void addMessage(Mail::Thread &thread, QSet<QString> labels)
+{
+    Mail::Message message = makeThread(thread.id, std::move(labels)).messages.constFirst();
+    message.id = u"%1-m%2"_s.arg(thread.id).arg(thread.messages.size());
+    thread.messages.append(std::move(message));
+}
 }
 
 class ThreadListModelTest : public QObject
@@ -83,7 +90,7 @@ private Q_SLOTS:
     void modifyLabelsChangesEveryMessage()
     {
         auto thread = makeThread(u"a"_s, {L::Inbox});
-        thread.messages.append(makeThread(u"a"_s, {L::Inbox, L::Unread}).messages);
+        addMessage(thread, {L::Inbox, L::Unread});
         Ui::ThreadListModel model;
         model.setThreads({thread});
         QVERIFY(model.index(0).data(Ui::ThreadListModel::UnreadRole).toBool());
@@ -97,10 +104,30 @@ private Q_SLOTS:
         }
     }
 
+    void undoRestoresWhatEachMessageHad()
+    {
+        auto thread = makeThread(u"a"_s, {L::Inbox});
+        addMessage(thread, {L::Inbox, L::Unread});
+        Ui::ThreadListModel model;
+        model.setThreads({thread});
+
+        const auto read = model.modifyLabels({u"a"_s}, {}, {L::Unread});
+        model.confirmEdit(read.id);
+        QVERIFY(!model.index(0).data(Ui::ThreadListModel::UnreadRole).toBool());
+
+        const auto undo = model.modifyMessageLabels(read.undo);
+        QCOMPARE(undo.threadIds, QStringList{u"a"_s});
+        QCOMPARE(model.thread(0).messages.at(0).labelIds, QSet<QString>{L::Inbox});
+        QCOMPARE(model.thread(0).messages.at(1).labelIds, (QSet<QString>{L::Inbox, L::Unread}));
+        // Undoing the undo marks only that message read again.
+        model.modifyMessageLabels(undo.undo);
+        QVERIFY(!model.index(0).data(Ui::ThreadListModel::UnreadRole).toBool());
+    }
+
     void revertRestoresEachMessagesLabels()
     {
         auto thread = makeThread(u"a"_s, {L::Inbox, L::Starred});
-        thread.messages.append(makeThread(u"a"_s, {L::Inbox, L::Unread}).messages);
+        addMessage(thread, {L::Inbox, L::Unread});
         thread.messages[1].id = u"a-m1"_s;
         Ui::ThreadListModel model;
         model.setThreads({thread, makeThread(u"b"_s, {L::Inbox})});
@@ -157,7 +184,7 @@ private Q_SLOTS:
     void trashedMessageOnlyHidesItself()
     {
         auto thread = makeThread(u"a"_s, {L::Inbox});
-        thread.messages.append(makeThread(u"a"_s, {L::Trash}).messages);
+        addMessage(thread, {L::Trash});
         QVERIFY(Mail::MailboxQuery{{L::Inbox}}.matches(thread));
         QVERIFY(Mail::MailboxQuery{{L::Trash}}.matches(thread));
         QVERIFY(!Mail::MailboxQuery{{L::Inbox}}.matches(makeThread(u"b"_s, {L::Inbox, L::Trash})));
@@ -168,7 +195,7 @@ private Q_SLOTS:
         Ui::ThreadListModel model;
         QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
         auto thread = makeThread(u"a"_s, {L::Inbox, L::Unread});
-        thread.messages.append(makeThread(u"a"_s, {L::Inbox, L::Unread}).messages);
+        addMessage(thread, {L::Inbox, L::Unread});
         thread.messages[1].id = u"a-m1"_s;
         model.setThreads({thread});
 
@@ -184,7 +211,7 @@ private Q_SLOTS:
         Ui::ThreadListModel model;
         QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
         auto thread = makeThread(u"a"_s, {L::Inbox});
-        thread.messages.append(makeThread(u"a"_s, {L::Inbox}).messages);
+        addMessage(thread, {L::Inbox});
         thread.messages[1].id = u"a-m1"_s;
         model.setThreads({thread, makeThread(u"b"_s, {L::Inbox}), makeThread(u"c"_s, {L::Inbox})});
         QCOMPARE(model.messageIds().value(u"a"_s), (QSet<QString>{u"a-m0"_s, u"a-m1"_s}));

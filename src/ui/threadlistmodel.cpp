@@ -145,29 +145,63 @@ const Mail::Thread *ThreadListModel::find(const QString &threadId) const
 
 ThreadListModel::LabelEdit ThreadListModel::modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove)
 {
-    LabelEdit edit{.id = m_nextEditId++, .threadIds = {}, .messageIds = {}};
-    PendingEdit pending{.id = edit.id, .undo = {}, .confirmed = false};
-    const QStringList touched = add + remove;
+    // threads.modify applies the change to every message in the thread.
+    QList<Mail::LabelChange> changes;
     for (const QString &id : threadIds) {
-        const QModelIndex idx = indexOf(id);
+        const Mail::Thread *thread = find(id);
+        if (!thread) {
+            continue;
+        }
+        for (const auto &message : thread->messages) {
+            changes.append({.threadId = id, .messageId = message.id, .add = add, .remove = remove});
+        }
+    }
+    return modifyMessageLabels(changes);
+}
+
+ThreadListModel::LabelEdit ThreadListModel::modifyMessageLabels(const QList<Mail::LabelChange> &changes)
+{
+    LabelEdit edit{.id = m_nextEditId++, .threadIds = {}, .messageIds = {}, .undo = {}};
+    PendingEdit pending{.id = edit.id, .undo = {}, .confirmed = false};
+    for (const Mail::LabelChange &change : changes) {
+        const QModelIndex idx = indexOf(change.threadId);
         if (!idx.isValid()) {
             continue;
         }
-        edit.threadIds.append(id);
-        // threads.modify applies the change to every message in the thread.
-        for (auto &message : m_threads[idx.row()].messages) {
-            Mail::LabelChange undo{.threadId = id, .messageId = message.id, .add = {}, .remove = {}};
-            for (const QString &label : touched) {
-                (message.hasLabel(label) ? undo.add : undo.remove).append(label);
+        auto &messages = m_threads[idx.row()].messages;
+        const auto message = std::ranges::find(messages, change.messageId, &Mail::Message::id);
+        if (message == messages.end()) {
+            continue;
+        }
+        // Every label touched records what was there, even when the edit did
+        // not flip it: revertEdit() hands those over between pending edits.
+        Mail::LabelChange before{.threadId = change.threadId, .messageId = change.messageId, .add = {}, .remove = {}};
+        Mail::LabelChange undo = before;
+        for (const QString &label : change.add) {
+            (message->hasLabel(label) ? before.add : before.remove).append(label);
+            if (!message->hasLabel(label)) {
+                undo.remove.append(label);
             }
-            for (const QString &label : remove) {
-                message.labelIds.remove(label);
+        }
+        for (const QString &label : change.remove) {
+            (message->hasLabel(label) ? before.add : before.remove).append(label);
+            if (message->hasLabel(label)) {
+                undo.add.append(label);
             }
-            for (const QString &label : add) {
-                message.labelIds.insert(label);
-            }
-            edit.messageIds.append(message.id);
-            pending.undo.append(std::move(undo));
+        }
+        for (const QString &label : change.remove) {
+            message->labelIds.remove(label);
+        }
+        for (const QString &label : change.add) {
+            message->labelIds.insert(label);
+        }
+        if (!edit.threadIds.contains(change.threadId)) {
+            edit.threadIds.append(change.threadId);
+        }
+        edit.messageIds.append(change.messageId);
+        pending.undo.append(std::move(before));
+        if (!undo.add.isEmpty() || !undo.remove.isEmpty()) {
+            edit.undo.append(std::move(undo));
         }
         Q_EMIT dataChanged(idx, idx);
     }
