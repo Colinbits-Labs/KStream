@@ -51,6 +51,7 @@ constexpr int Attachment = 5;
 constexpr int History = 2;
 constexpr int ModifyThread = 10;
 constexpr int BatchModify = 50;
+constexpr int Send = 100;
 }
 
 /// messages.batchModify takes at most this many ids per request.
@@ -395,5 +396,15 @@ QCoro::Task<Result<void>> Client::modifyMessages(QStringList ids, QStringList ad
         }
     }
     co_return {};
+}
+
+QCoro::Task<Result<SentMessage>> Client::sendMessage(QByteArray mime)
+{
+    const QJsonObject body{{u"raw"_s, QString::fromLatin1(mime.toBase64(QByteArray::Base64UrlEncoding))}};
+    const Result<QJsonObject> json = co_await post(u"messages/send"_s, body, Cost::Send);
+    if (!json) {
+        co_return std::unexpected(json.error());
+    }
+    co_return SentMessage{.id = (*json)[u"id"_s].toString(), .threadId = (*json)[u"threadId"_s].toString()};
 }
 }

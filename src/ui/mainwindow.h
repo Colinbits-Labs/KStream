@@ -4,6 +4,7 @@
 #pragma once
 
 #include "gmail/client.h"
+#include "mail/outgoing.h"
 #include "mail/thread.h"
 #include "threadlistmodel.h"
 
@@ -117,6 +118,11 @@ private:
     /// Sends @p edit to Gmail and settles it in the model.
     QCoro::Task<> sendLabelEdit(ThreadListModel::LabelEdit edit, QStringList add, QStringList remove);
     void moveCurrent(int delta);
+    /// Opens a composer for a new message.
+    void compose();
+    /// Sends @p message from the composer and shows it in Sent at once. In
+    /// the demo mailbox it only lands in Sent.
+    QCoro::Task<Gmail::Result<void>> sendMessage(Mail::OutgoingMessage message);
     QCoro::Task<> signIn();
     QCoro::Task<> restoreSession();
     enum class Load {
@@ -178,6 +184,7 @@ private:
     QLineEdit *m_search;
     QList<QAction *> m_selectionActions;
     KToggleAction *m_star = nullptr;
+    QAction *m_compose = nullptr;
     QAction *m_signOut = nullptr;
     QAction *m_refresh = nullptr;
     QAction *m_clearSearch = nullptr;

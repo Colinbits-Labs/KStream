@@ -44,6 +44,7 @@ jobs:
           git gcc ccache cmake ninja extra-cmake-modules
           qt6-base qt6-networkauth qt6-httpserver qt6-webengine qtkeychain-qt6 qcoro
           kxmlgui kconfigwidgets ki18n kcrash kdbusaddons kiconthemes kio kmime knotifications kwindowsystem
+          kcodecs kpimtextedit
           ${{ matrix.packages }}
 
       - uses: actions/checkout@v4

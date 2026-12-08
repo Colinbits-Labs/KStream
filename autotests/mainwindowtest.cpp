@@ -8,6 +8,7 @@
 #include "gmail/account.h"
 #include "gmail/client.h"
 #include "mail/labels.h"
+#include "ui/composerwindow.h"
 #include "ui/mailboxbanner.h"
 #include "ui/mailview.h"
 #include "ui/readerview.h"
@@ -19,6 +20,8 @@
 #include <KActionCollection>
 #include <KLocalizedString>
 #include <KMessageWidget>
+#include <KPIMTextEdit/RichTextComposer>
+#include <KPIMTextEdit/RichTextComposerControler>
 #include <KSharedConfig>
 #include <KStandardAction>
 #include <KXMLGUIFactory>
@@ -39,6 +42,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 using namespace Qt::StringLiterals;
 using namespace KStream;
@@ -110,6 +114,28 @@ private:
     [[nodiscard]] static QJsonObject labelChange(const QStringList &add, const QStringList &remove)
     {
         return {{u"addLabelIds"_s, QJsonArray::fromStringList(add)}, {u"removeLabelIds"_s, QJsonArray::fromStringList(remove)}};
+    }
+
+    /// Triggers New Message and returns the composer it opened.
+    [[nodiscard]] Ui::ComposerWindow *compose() const
+    {
+        action(u"compose"_s)->trigger();
+        auto *composer = m_window->findChild<Ui::ComposerWindow *>();
+        if (!composer) {
+            qFatal("New Message opened no composer");
+        }
+        return composer;
+    }
+
+    /// The messages posted to messages.send, parsed.
+    [[nodiscard]] std::vector<std::unique_ptr<const KMime::Message>> sentMessages() const
+    {
+        std::vector<std::unique_ptr<const KMime::Message>> sent;
+        const QList<QJsonObject> bodies = postsTo(u"messages/send"_s);
+        for (const auto &body : bodies) {
+            sent.push_back(parseMime(QByteArray::fromBase64(body[u"raw"_s].toString().toLatin1(), QByteArray::Base64UrlEncoding)));
+        }
+        return sent;
     }
 
     [[nodiscard]] qsizetype secondPageRequests() const
@@ -860,6 +886,96 @@ private Q_SLOTS:
         QTRY_VERIFY(banner.isHidden());
     }
 
+    void composeSendsThroughGmailAndShowsInSent()
+    {
+        openSignedInAndSettle();
+        QPointer composer = compose();
+        composer->body()->switchToPlainText();
+        composer->to()->setText(u"Bob Example <bob@example.org>"_s);
+        composer->subject()->setText(u"Lunch"_s);
+        composer->body()->setPlainText(u"Noon?"_s);
+        QCOMPARE(composer->windowTitle().section(u" — "_s, 0, 0), u"Lunch"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(!composer);
+
+        const auto sent = sentMessages();
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent.at(0)->to()->asUnicodeString(), u"Bob Example <bob@example.org>"_s);
+        QCOMPARE(sent.at(0)->subject()->asUnicodeString(), u"Lunch"_s);
+        QCOMPARE(sent.at(0)->contentType()->mimeType(), "text/plain");
+        QCOMPARE(sent.at(0)->decodedText(), u"Noon?"_s);
+        // Gmail fills in From, with the name the user set in Gmail.
+        QVERIFY(!sent.at(0)->from());
+        QVERIFY(m_window->threads()->find(u"sent-thread"_s));
+    }
+
+    void composeSendsFormattingAsHtml()
+    {
+        openSignedInAndSettle();
+        QPointer composer = compose();
+        composer->to()->setText(u"bob@example.org"_s);
+        composer->body()->activateRichText();
+        composer->body()->composerControler()->setTextBold(true);
+        QTest::keyClicks(composer->body(), u"Noon?"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(!composer);
+
+        const auto sent = sentMessages();
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent.at(0)->contentType()->mimeType(), "multipart/alternative");
+        const auto parts = sent.at(0)->contents();
+        QCOMPARE(parts[0]->decodedText().trimmed(), u"Noon?"_s);
+        QVERIFY(parts[1]->decodedText().contains(u"font-weight"_s));
+    }
+
+    void composeRefusesBadAddresses()
+    {
+        openSignedInAndSettle();
+        auto *composer = compose();
+        composer->body()->setPlainText(u"Noon?"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(composer->message()->isVisible());
+        QCOMPARE(composer->message()->messageType(), KMessageWidget::Error);
+
+        composer->to()->setText(u"bob@example.org, nobody"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QVERIFY(composer->message()->text().contains(u"nobody"_s));
+        QVERIFY(postsTo(u"messages/send"_s).isEmpty());
+    }
+
+    void composeKeepsTheMessageWhenGmailRefuses()
+    {
+        openSignedInAndSettle();
+        auto *composer = compose();
+        composer->to()->setText(u"bob@example.org"_s);
+        composer->body()->setPlainText(u"Noon?"_s);
+        m_gmail.modifyFailuresLeft = 1;
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_COMPARE(composer->message()->messageType(), KMessageWidget::Error);
+        QTRY_VERIFY(composer->centralWidget()->isEnabled());
+        QCOMPARE(composer->body()->toPlainText(), u"Noon?"_s);
+        QVERIFY(composer->isVisible());
+    }
+
+    void composeInDemoLandsInSent()
+    {
+        QPointer composer = compose();
+        composer->to()->setText(u"bob@example.org"_s);
+        composer->subject()->setText(u"Demo hello"_s);
+        composer->body()->setPlainText(u"Hi"_s);
+        composer->actionCollection()->action(u"send"_s)->trigger();
+        QTRY_VERIFY(!composer);
+        action(u"go_sent"_s)->trigger();
+        // Newest first, and nothing in the demo is newer.
+        QCOMPARE(m_window->threadList()->model()->index(0, 0).data(Ui::ThreadListModel::SubjectRole).toString(), u"Demo hello"_s);
+    }
+
+    void composeIsUnavailableOnTheWelcomePage()
+    {
+        m_window->showWelcome();
+        QVERIFY(!action(u"compose"_s)->isEnabled());
+    }
+
     void demoNeverPages()
     {
         QVERIFY(!m_window->threadList()->model()->canFetchMore({}));
@@ -874,7 +990,7 @@ private Q_SLOTS:
 
     void plannedActionsAreDisabled()
     {
-        for (const auto &name : {u"compose"_s, u"reply"_s, u"label_as"_s, u"snooze"_s}) {
+        for (const auto &name : {u"reply"_s, u"label_as"_s, u"snooze"_s}) {
             QVERIFY2(!action(name)->isEnabled(), qPrintable(name));
         }
     }

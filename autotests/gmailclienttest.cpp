@@ -191,6 +191,23 @@ private Q_SLOTS:
         QCOMPARE(m_gmail.tokenRequests, (QStringList{u"current"_s, u"refresh"_s}));
     }
 
+    void sendMessagePostsRawMime()
+    {
+        auto c = client();
+        const QByteArray mime = "From: ada@example.com\r\nTo: bob@example.org\r\nSubject: ??????\r\n\r\nHi\r\n";
+        const auto sent = QCoro::waitFor(c.sendMessage(mime));
+        QVERIFY(sent.has_value());
+        QCOMPARE(sent->id, u"sent-1"_s);
+        QCOMPARE(sent->threadId, u"sent-thread"_s);
+        QCOMPARE(m_gmail.posts.size(), 1);
+        QCOMPARE(m_gmail.posts.at(0).path, u"messages/send"_s);
+        // A run of "?" encodes to "/" in standard base64, which URLs cannot carry.
+        QVERIFY(mime.toBase64().contains('/'));
+        const QString raw = m_gmail.posts.at(0).body[u"raw"_s].toString();
+        QVERIFY(!raw.contains(u'/'));
+        QCOMPARE(QByteArray::fromBase64(raw.toLatin1(), QByteArray::Base64UrlEncoding), mime);
+    }
+
     void modifyMessagesTakesAThousandIdsPerRequest()
     {
         QStringList ids;

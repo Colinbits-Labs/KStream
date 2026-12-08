@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "mail/outgoing.h"
 #include "mail/thread.h"
 
 #include <QList>
@@ -20,4 +21,7 @@ struct Mailbox {
 /// @p now so "today" rows always exist. Same @p threadCount, same content.
 [[nodiscard]] Mailbox generate(int threadCount, const QDateTime &now);
 
+/// The thread Gmail would file @p message in when sent at @p now, for
+/// sending from the demo mailbox, which has no Gmail to ask.
+[[nodiscard]] Mail::Thread sentThread(const Mail::OutgoingMessage &message, const QDateTime &now);
 }

@@ -6,6 +6,7 @@ add_library(kstreamcore STATIC)
 target_sources(kstreamcore PRIVATE
     mail/labels.h
     mail/mailboxquery.cpp mail/mailboxquery.h
+    mail/outgoing.cpp mail/outgoing.h
     mail/thread.cpp mail/thread.h
     demo/demomailbox.cpp demo/demomailbox.h
     gmail/account.cpp gmail/account.h
@@ -16,6 +17,7 @@ target_sources(kstreamcore PRIVATE
     gmail/quota.cpp gmail/quota.h
     sync/historysync.cpp sync/historysync.h
     sync/mailboxloader.cpp sync/mailboxloader.h
+    ui/composerwindow.cpp ui/composerwindow.h
     ui/mailview.cpp ui/mailview.h
     ui/mainwindow.cpp ui/mainwindow.h
     ui/readerview.cpp ui/readerview.h
@@ -35,7 +37,7 @@ configure_file(gmail/googleclient.h.in ${CMAKE_CURRENT_BINARY_DIR}/googleclient.
 qt_add_resources(kstreamcore "kxmlgui"
     PREFIX /kxmlgui5/kstream
     BASE ui
-    FILES ui/kstreamui.rc
+    FILES ui/kstreamui.rc ui/composerui.rc
 )
 
 target_include_directories(kstreamcore PUBLIC
@@ -54,6 +56,7 @@ target_link_libraries(kstreamcore PUBLIC
     QCoro6::Core
     QCoro6::Network
     qt6keychain
+    KF6::Codecs
     KF6::ConfigWidgets
     KF6::CoreAddons
     KF6::I18n
@@ -63,6 +66,7 @@ target_link_libraries(kstreamcore PUBLIC
     KF6::WidgetsAddons
     KF6::WindowSystem
     KF6::XmlGui
+    KPim6::PimTextEdit
 )
 
 add_executable(kstream main.cpp)

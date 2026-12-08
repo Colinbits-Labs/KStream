@@ -3,6 +3,8 @@
 
 #include "mainwindow.h"
 
+#include "composerwindow.h"
+#include "demo/demomailbox.h"
 #include "gmail/account.h"
 #include "gmail/parse.h"
 #include "mail/labels.h"
@@ -724,7 +726,8 @@ void MainWindow::setupActions()
     };
 
     // Defaults follow Gmail's keyboard shortcuts.
-    planned(add(u"compose"_s, i18nc("@action", "New Message"), u"mail-message-new"_s, {Qt::Key_C, Qt::CTRL | Qt::Key_N}));
+    m_compose = add(u"compose"_s, i18nc("@action", "New Message"), u"mail-message-new"_s, {Qt::Key_C, Qt::CTRL | Qt::Key_N});
+    connect(m_compose, &QAction::triggered, this, &MainWindow::compose);
     planned(add(u"reply"_s, i18nc("@action", "Reply"), u"mail-reply-sender"_s, {Qt::Key_R}));
     planned(add(u"reply_all"_s, i18nc("@action", "Reply All"), u"mail-reply-all"_s, {Qt::Key_A}));
     planned(add(u"forward"_s, i18nc("@action", "Forward"), u"mail-forward"_s, {Qt::Key_F}));
@@ -734,7 +737,7 @@ void MainWindow::setupActions()
     planned(KStandardAction::undo(this, [] { }, ac));
     KActionCollection::setDefaultShortcuts(ac->action(KStandardAction::name(KStandardAction::Undo)), {Qt::CTRL | Qt::Key_Z, Qt::Key_Z});
     m_refresh = KStandardAction::redisplay(this, &MainWindow::refresh, ac);
-    ac->action(u"compose"_s)->setPriority(QAction::NormalPriority);
+    m_compose->setPriority(QAction::NormalPriority);
 
     const auto onSelection = [&](const QString &name,
                                  const QString &text,
@@ -861,6 +864,7 @@ void MainWindow::setupActions()
 
 void MainWindow::updateActions()
 {
+    m_compose->setEnabled(m_pages->currentWidget() == m_mailbox);
     m_signOut->setEnabled(isOnline());
     m_refresh->setEnabled(isOnline());
     const QStringList ids = selectedThreadIds();
@@ -870,6 +874,37 @@ void MainWindow::updateActions()
     m_star->setChecked(!ids.isEmpty() && std::ranges::all_of(ids, [this](const QString &id) {
         return m_threads->find(id)->hasLabel(L::Starred);
     }));
+}
+
+void MainWindow::compose()
+{
+    // A plain lambda forwarding to the member coroutine: a capturing
+    // coroutine lambda would dangle once std::function copies it.
+    auto *composer = new ComposerWindow(
+        [this](Mail::OutgoingMessage message) {
+            return sendMessage(std::move(message));
+        },
+        this);
+    composer->show();
+}
+
+QCoro::Task<Gmail::Result<void>> MainWindow::sendMessage(Mail::OutgoingMessage message)
+{
+    if (!m_account) {
+        m_threads->mergeThreads({Demo::sentThread(message, QDateTime::currentDateTime())});
+        co_return {};
+    }
+    const ActivityGuard activity = startActivity(i18nc("@info:status", "Sending message…"));
+    const Gmail::Result<Gmail::SentMessage> sent = co_await m_account->client().sendMessage(Mail::toMime(message));
+    if (!sent) {
+        co_return std::unexpected(sent.error());
+    }
+    // Live updates would bring it in too, but only with the next poll.
+    const Gmail::Result<QList<Mail::Thread>> threads = co_await Sync::threads(m_account->client(), {sent->threadId});
+    if (threads) {
+        m_threads->mergeThreads(*threads);
+    }
+    co_return {};
 }
 
 void MainWindow::showCurrentThread()

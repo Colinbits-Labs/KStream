@@ -55,9 +55,9 @@ public:
         QString path;
         QJsonObject body;
     };
-    /// Label changes received, in order.
+    /// Label changes and sent messages received, in order.
     QList<Post> posts;
-    /// How many more label changes fail, with a 400 that is never retried.
+    /// How many more label changes or sends fail, with a 400 that is never retried.
     int modifyFailuresLeft = 0;
 
     explicit FakeGmail(QObject *parent = nullptr)
@@ -88,6 +88,13 @@ public:
         // Gmail answers batchModify with an empty body.
         m_server.route(u"/gmail/v1/users/me/messages/batchModify"_s, Method::Post, [modify](const QHttpServerRequest &request) {
             return modify(u"messages/batchModify"_s, request, QHttpServerResponse(Status::NoContent));
+        });
+
+        // Sent mail is filed in a new thread, which threads.get then serves.
+        m_server.route(u"/gmail/v1/users/me/messages/send"_s, Method::Post, [modify](const QHttpServerRequest &request) {
+            return modify(u"messages/send"_s,
+                          request,
+                          QHttpServerResponse(QJsonObject{{u"id"_s, u"sent-1"_s}, {u"threadId"_s, u"sent-thread"_s}, {u"labelIds"_s, QJsonArray{u"SENT"_s}}}));
         });
 
         // Only the refreshed token is accepted here, to exercise the 401 retry.

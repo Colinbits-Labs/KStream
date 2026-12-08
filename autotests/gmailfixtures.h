@@ -3,10 +3,15 @@
 
 #pragma once
 
+#include <KMime/Message>
+#include <KMime/Util>
+
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTest>
+
+#include <memory>
 
 /// A hand-written file from autotests/data/, with fictional people and
 /// .example addresses.
@@ -23,4 +28,14 @@ inline QByteArray fixture(const QString &name)
 inline QJsonObject gmailFixture(const QString &name)
 {
     return QJsonDocument::fromJson(fixture(name)).object();
+}
+
+/// @p bytes, a message as sent over the wire, parsed back.
+inline std::unique_ptr<const KMime::Message> parseMime(const QByteArray &bytes)
+{
+    auto message = std::make_unique<KMime::Message>();
+    // KMime parses LF line ends; the wire format uses CRLF.
+    message->setContent(KMime::CRLFtoLF(bytes));
+    message->parse();
+    return message;
 }
