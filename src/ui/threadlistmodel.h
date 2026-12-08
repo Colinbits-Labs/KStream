@@ -61,11 +61,17 @@ public:
         QStringList threadIds;
         /// Every message of those threads.
         QStringList messageIds;
+        /// The labels that actually flipped, message by message, the other
+        /// way round: applied with modifyMessageLabels(), it reverses the edit.
+        QList<Mail::LabelChange> undo;
     };
 
     /// Adds and removes labels on whole threads, like Gmail's threads.modify.
     /// The change is pending until confirmEdit() or revertEdit() settles it.
     LabelEdit modifyLabels(const QStringList &threadIds, const QStringList &add, const QStringList &remove);
+    /// Adds and removes labels message by message, such as a LabelEdit's
+    /// undo; pending like modifyLabels().
+    LabelEdit modifyMessageLabels(const QList<Mail::LabelChange> &changes);
     /// Gmail made the change; nothing will need to undo it.
     void confirmEdit(quint64 id);
     /// Gmail refused the change: puts each label it touched back as it was

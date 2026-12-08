@@ -18,13 +18,13 @@ Early development, usable for reading mail. With a Gmail account, KStream:
   images only when you allow them for a message, a sender or all mail;
 - lists attachments and downloads one only when you open or save it;
 - archives, trashes, reports spam, stars and marks read or unread in Gmail, at once in the window and undone
-  with a warning if Gmail refuses; a two-finger swipe on a thread archives it (right) or trashes it (left);
+  with a warning if Gmail refuses; Undo (`z`, Ctrl+Z) reverses the last ones; a two-finger swipe on a thread archives it (right) or trashes it (left);
 - searches all your mail on Gmail when you press Enter, with Gmail's operators (`from:`, `has:attachment`, `label:`
   and the rest); Escape returns to the mailbox you were in;
 - writes and sends new messages in rich or plain text, with spellcheck, and replies, replies to all and forwards
   (with the original's attachments) in the same conversation.
 
-Not there yet: labelling, moving, snoozing and undo (milestone 4); inline images; drafts and attaching your own files
+Not there yet: labelling, moving and snoozing (milestone 4); inline images; drafts and attaching your own files
 (milestone 5). Mail is loaded on demand and nothing is stored on disk. Everything can be tried without an
 account against a built-in demo mailbox with `--demo`.
 

@@ -142,6 +142,20 @@ private:
         return composer;
     }
 
+    [[nodiscard]] QAction *undoAction() const
+    {
+        return action(KStandardAction::name(KStandardAction::Undo));
+    }
+
+    [[nodiscard]] KMessageWidget *undoBar() const
+    {
+        const auto bars = m_window->findChildren<KMessageWidget *>();
+        const auto bar = std::ranges::find_if(bars, [this](const KMessageWidget *widget) {
+            return widget->actions().contains(undoAction());
+        });
+        return bar == bars.end() ? nullptr : *bar;
+    }
+
     /// The messages posted to messages.send, parsed.
     [[nodiscard]] std::vector<std::unique_ptr<const KMime::Message>> sentMessages() const
     {
@@ -1088,6 +1102,73 @@ private Q_SLOTS:
         composer->actionCollection()->action(u"send"_s)->trigger();
         QTRY_VERIFY(!composer);
         QCOMPARE(m_window->threads()->find(id)->messages.size(), before + 1);
+    }
+
+    void undoArchiveRestoresInGmail()
+    {
+        openSignedInAndSettle();
+        select(0);
+        settle();
+        const QString id = idAt(0);
+        QVERIFY(!undoAction()->isEnabled());
+        action(u"archive"_s)->trigger();
+        settle();
+        QTRY_VERIFY(undoBar()->isVisible());
+        QCOMPARE(undoBar()->text(), u"Archived a conversation"_s);
+        m_gmail.posts.clear();
+
+        undoAction()->trigger();
+        QVERIFY(m_window->threads()->find(id)->hasLabel(L::Inbox));
+        QCOMPARE(m_window->threadList()->model()->rowCount(), 3);
+        QVERIFY(!undoAction()->isEnabled());
+        settle();
+        const auto bodies = postsTo(u"messages/batchModify"_s);
+        QCOMPARE(bodies.size(), 1);
+        QCOMPARE(bodies.at(0)[u"addLabelIds"_s].toArray(), QJsonArray{L::Inbox});
+        QCOMPARE(bodies.at(0)[u"ids"_s].toArray().size(), m_window->threads()->find(id)->messages.size());
+    }
+
+    void undoMarkReadRestoresOnlyUnreadMessages()
+    {
+        openSignedInAndSettle();
+        // Several threads, so none opens and gets marked read on its own.
+        m_window->threadList()->selectAll();
+        action(u"mark_read"_s)->trigger();
+        settle();
+        QCOMPARE(undoBar()->text(), u"Marked 3 conversations as read"_s);
+        m_gmail.posts.clear();
+
+        undoAction()->trigger();
+        settle();
+        const auto bodies = postsTo(u"messages/batchModify"_s);
+        QCOMPARE(bodies.size(), 1);
+        QCOMPARE(bodies.at(0)[u"addLabelIds"_s].toArray(), QJsonArray{L::Unread});
+        const QJsonArray ids = bodies.at(0)[u"ids"_s].toArray();
+        QCOMPARE(ids.size(), 3);
+        // Only the fixture's second message was unread.
+        for (const auto &messageId : ids) {
+            QVERIFY(messageId.toString().endsWith(u"18c0ffee0000a002"_s));
+        }
+    }
+
+    void openingAThreadIsNotUndoable()
+    {
+        openSignedInAndSettle();
+        select(1);
+        settle();
+        QVERIFY(!undoAction()->isEnabled());
+    }
+
+    void undoInDemo()
+    {
+        const QString id = idAt(0);
+        const int rows = m_window->threadList()->model()->rowCount();
+        select(0);
+        action(u"trash"_s)->trigger();
+        QCOMPARE(m_window->threadList()->model()->rowCount(), rows - 1);
+        undoAction()->trigger();
+        QCOMPARE(m_window->threadList()->model()->rowCount(), rows);
+        QVERIFY(!m_window->threads()->find(id)->hasLabel(L::Trash));
     }
 
     void composeIsUnavailableOnTheWelcomePage()
